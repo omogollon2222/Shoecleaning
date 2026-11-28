@@ -291,7 +291,7 @@ test("recepción NO se da el rol Pruebas ni Administrador", async () => {
   await assertFails(db("r1").doc("users/r1").update({ role: "pruebas" }));
 });
 test("pedido con servicio express de $1 y hora de entrega", () => assertSucceeds(db("r1").doc("orders/e1").set(order({ id: "e1", expressFee: 1, dueTime: "17:30", total: 5, abono: 5, subtotal: 4 }))));
-test("express de $50 se rechaza", () => assertFails(db("r1").doc("orders/e2").set(order({ id: "e2", expressFee: 50 }))));
+test("express de $500 se rechaza", () => assertFails(db("r1").doc("orders/e2").set(order({ id: "e2", expressFee: 500 }))));
 const pend = async () => env.withSecurityRulesDisabled(async c => { await c.firestore().doc("orders/pe").set(order({ id: "pe", num: "BPEND-AB12CD34" })); });
 test("recepción pone el consecutivo a un pedido sin internet (en una sola operación)", async () => {
   await pend(); const f = db("r1"); const b = f.batch();
@@ -307,3 +307,36 @@ test("recepción NO cambia el número de un pedido que ya tiene consecutivo", as
   await assertFails(b.commit());
 });
 test("administrador corrige el número de un pedido", () => assertSucceeds(db("a1").doc("orders/p1").update({ num: "C000018" })));
+
+// ---------- Express por pares y comprobantes de transferencia ----------
+const WEBP = "data:image/webp;base64,UklGRhIAAABXRUJQVlA4";
+const rec = (id, o = {}) => Object.assign({ id, ref: "p1", kind: "abono", num: "B000001", data: WEBP, at: now(), by: "maria" }, o);
+test("pedido con express de 3 pares ($3) y un comprobante", () => assertSucceeds(db("r1").doc("orders/x1").set(order({ id: "x1", expressFee: 3, expressPairs: 3, proofs: 1, subtotal: 12, total: 15, abono: 15 }))));
+test("express con más de 100 pares o texto se rechaza", async () => {
+  await assertFails(db("r1").doc("orders/x2").set(order({ id: "x2", expressPairs: 500 })));
+  await assertFails(db("r1").doc("orders/x3").set(order({ id: "x3", expressPairs: "3" })));
+});
+test("recepción guarda un comprobante", () => assertSucceeds(db("r1").doc("receipts/c1").set(rec("c1"))));
+test("recepción sube el contador de comprobantes del pedido (aunque ya esté entregado)", async () => {
+  await assertSucceeds(db("r1").doc("orders/p1").update({ proofs: 1 }));
+  await assertSucceeds(db("r1").doc("orders/p2").update({ proofs: 1 }));
+});
+test("comprobante con archivo que no es imagen se rechaza", () => assertFails(db("r1").doc("receipts/c2").set(rec("c2", { data: "data:text/html;base64,PHNjcmlwdD4=" }))));
+test("comprobante muy grande (más de 130 KB) se rechaza", () => assertFails(db("r1").doc("receipts/c3").set(rec("c3", { data: "data:image/webp;base64," + "A".repeat(131000) }))));
+test("comprobante con campo extra o tipo inventado se rechaza", async () => {
+  await assertFails(db("r1").doc("receipts/c4").set(rec("c4", { extra: 1 })));
+  await assertFails(db("r1").doc("receipts/c5").set(rec("c5", { kind: "otro" })));
+});
+test("sin sesión y rol Tester no leen ni suben comprobantes", async () => {
+  await env.withSecurityRulesDisabled(async c => { await c.firestore().doc("receipts/c6").set(rec("c6")); });
+  await assertFails(db(null).doc("receipts/c6").get());
+  await assertFails(db("p1").doc("receipts/c6").get());
+  await assertFails(db("p1").doc("receipts/c7").set(rec("c7", { by: "tester" })));
+});
+test("recepción NO borra ni edita comprobantes; el administrador borra los vencidos", async () => {
+  await env.withSecurityRulesDisabled(async c => { await c.firestore().doc("receipts/c8").set(rec("c8", { at: now() - 100 * 86400000 })); });
+  await assertFails(db("r1").doc("receipts/c8").delete());
+  await assertFails(db("r1").doc("receipts/c8").update({ ref: "x" }));
+  await assertSucceeds(db("a1").doc("receipts/c8").delete());
+});
+test("gasto por transferencia con comprobante", () => assertSucceeds(db("r1").doc("expenses/gp1").set({ id: "gp1", day: "2026-11-28", at: now(), cat: "insumos", desc: "Pago por transferencia", amount: 20, method: "Transferencia", by: "maria", proof: "rid1" })));

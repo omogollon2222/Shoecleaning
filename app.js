@@ -7,7 +7,9 @@ const SANDBOX = (() => { try{ return sessionStorage.getItem("sc_sandbox")==="1";
 const SBX = "sbx_";
 const LS = { getItem: k => localStorage.getItem((SANDBOX?SBX:"")+k), setItem: (k,v) => localStorage.setItem((SANDBOX?SBX:"")+k, v), removeItem: k => localStorage.removeItem((SANDBOX?SBX:"")+k) };
 const PHOTO_DB = (SANDBOX?SBX:"") + "sc_photos";
-function clearSandbox(){ try{ Object.keys(localStorage).filter(k => k.startsWith(SBX)).forEach(k => localStorage.removeItem(k)); indexedDB.deleteDatabase(SBX + "sc_photos"); }catch(e){} }
+const RECEIPT_DB = (SANDBOX?SBX:"") + "sc_receipts";
+const RECEIPT_DAYS = 90; // comprobantes de transferencia: se guardan 90 días en la nube y en este equipo
+function clearSandbox(){ try{ Object.keys(localStorage).filter(k => k.startsWith(SBX)).forEach(k => localStorage.removeItem(k)); indexedDB.deleteDatabase(SBX + "sc_photos"); indexedDB.deleteDatabase(SBX + "sc_receipts"); }catch(e){} }
 try{ if(!SANDBOX && Object.keys(localStorage).some(k => k.startsWith(SBX))) clearSandbox(); }catch(e){}
 /* ---------- Constantes ---------- */
 const DAY = 864e5;
@@ -39,9 +41,9 @@ const PROC = ["produccion"];
 const OLD_PROC = ["lavado","secado","esterilizacion"]; // etapas de versiones anteriores: hoy cuentan como "En producción"
 // Todo pedido que llega (nube, respaldo o este dispositivo) pasa por aquí: cada campo
 // queda con su tipo correcto. Así un dato alterado no puede inyectar HTML ni romper la app.
-const ORDER_KEYS = new Set(["id","num","name","phone","phoneKey","items","subtotal","discount","discountPct","total","abono","paidFull","method","notes","status","createdAt","dueDate","loyaltyRedeemed","createdBy","photos","avisoOk","promoOk","erasedAt","readyAt","deliveredAt","deliveredBy","cobradoEntrega","methodFinal","notifiedStatus","notifiedAt",...FLOW.slice(0,3).flatMap(s => [s+"At", s+"By"]),"promoName","promoDisc","manualPct","manualDisc","expressFee","dueTime"]);
+const ORDER_KEYS = new Set(["id","num","name","phone","phoneKey","items","subtotal","discount","discountPct","total","abono","paidFull","method","notes","status","createdAt","dueDate","loyaltyRedeemed","createdBy","photos","avisoOk","promoOk","erasedAt","readyAt","deliveredAt","deliveredBy","cobradoEntrega","methodFinal","notifiedStatus","notifiedAt",...FLOW.slice(0,3).flatMap(s => [s+"At", s+"By"]),"promoName","promoDisc","manualPct","manualDisc","expressFee","dueTime","expressPairs","proofs"]);
 const TIME = v => typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : "";
-const EXPRESS_FEE = 1; // servicio express: $1 por pedido
+const EXPRESS_FEE = 1; // servicio express: $1 por cada par que lo pida
 const NUM = (v, max=1e6) => { const n = Number(v); return isFinite(n) && n >= 0 ? Math.min(n, max) : 0; };
 const STR = (v, max=200) => typeof v === "string" ? v.slice(0, max) : (v == null ? "" : String(v).slice(0, max));
 const TS = v => { const n = Number(v); return isFinite(n) && n > 0 ? n : 0; };
@@ -63,7 +65,9 @@ const norm = o => {
   c.createdAt = TS(c.createdAt);
   c.dueDate = DATE(c.dueDate);
   c.dueTime = TIME(c.dueTime); if(!c.dueTime) delete c.dueTime;
-  c.expressFee = NUM(c.expressFee, 20); if(!c.expressFee) delete c.expressFee;
+  c.expressFee = NUM(c.expressFee, 100); if(!c.expressFee) delete c.expressFee;
+  c.expressPairs = Math.round(NUM(c.expressPairs, 100)); if(!c.expressPairs) delete c.expressPairs;
+  c.proofs = Math.round(NUM(c.proofs, 10)); if(!c.proofs) delete c.proofs;
   c.items = Array.isArray(c.items) ? c.items.slice(0, 50).filter(i => i && typeof i === "object").map(i => ({key:STR(i.key,40), label:STR(i.label,80), qty:Math.round(NUM(i.qty, 999)), price:NUM(i.price, 10000)})) : [];
   const ph = (c.photos && typeof c.photos === "object") ? c.photos : {};
   c.photos = {recepcion:Math.round(NUM(ph.recepcion, 99)), entrega:Math.round(NUM(ph.entrega, 99))};
@@ -135,13 +139,13 @@ let ordersCol = null, settingsDoc = null;
 const cloud = !SANDBOX && !!(window.FIREBASE_CONFIG && window.FIREBASE_CONFIG.apiKey);
 if(SANDBOX){
   document.title = "PRUEBAS · Shoe Cleaning";
-  const band = document.createElement("div"); band.className = "sbxband"; band.innerHTML = `<span>🧪 MODO PRUEBAS · datos de ejemplo, nada se guarda en el negocio</span><button type="button">Salir</button>`;
-  band.querySelector("button").onclick = () => exitSandbox(); document.body.prepend(band);
+  const band = document.createElement("div"); band.className = "sbxband"; band.innerHTML = `<span>🧪 MODO TESTER · datos de ejemplo, nada se guarda en el negocio</span><button type="button" data-help>¿Qué probar?</button><button type="button" data-out>Salir</button>`;
+  band.querySelector("[data-out]").onclick = () => exitSandbox(); band.querySelector("[data-help]").onclick = () => sandboxHelp(); document.body.prepend(band);
 }
 let fb = null, fbAuth = null, cloudUsers = [], bootstrapping = false, bootstrapped = true, cloudError = false, unsub = [];
 let me = null, ready = !(window.claude && window.claude.use) && !cloud, gateShown = null, opsFilter = "todos";
-const ROLE = {admin:"Administrador", recepcion:"Recepción", operaciones:"Operaciones (ya no se usa)", pruebas:"Pruebas"};
-const ROLE_DESC = {admin:"Ve y configura todo", recepcion:"Recibe, pasa a producción, marca listo, cobra y entrega", pruebas:"Practica con datos de ejemplo; no ve ni cambia los datos reales"};
+const ROLE = {admin:"Administrador", recepcion:"Recepción", operaciones:"Operaciones (ya no se usa)", pruebas:"Tester"};
+const ROLE_DESC = {admin:"Ve y configura todo", recepcion:"Recibe, pasa a producción, marca listo, cobra y entrega", pruebas:"Prueba la app con datos de ejemplo; no ve ni cambia los datos reales"};
 const ROLES_ACTIVE = ["admin","recepcion"]; // el rol Operaciones se retiró el 22-nov-2026
 const ROLES_PICK = cloud ? ["admin","recepcion","pruebas"] : ROLES_ACTIVE;
 const ICON = {"pedidos": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"5\" y=\"3\" width=\"14\" height=\"18\" rx=\"2\"/><path d=\"M9 8h6M9 12h6M9 16h4\"/></svg>", "clientes": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"9\" cy=\"8\" r=\"3.5\"/><path d=\"M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5\"/><path d=\"M16 4.5a3.5 3.5 0 0 1 0 7M18.5 14.8c1.6.8 2.6 2.6 3 5.2\"/></svg>", "nuevo": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.6\" stroke-linecap=\"round\"><path d=\"M12 5v14M5 12h14\"/></svg>", "analisis": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 20V10M10 20V4M16 20v-7M22 20H2\"/></svg>", "ajustes": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z\"/></svg>", "entregas": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 7l9-4 9 4v10l-9 4-9-4z\"/><path d=\"M3 7l9 4 9-4M12 11v10\"/><path d=\"M8.5 15.5l2 2 4-4\"/></svg>", "consultar": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><circle cx=\"11\" cy=\"11\" r=\"7\"/><path d=\"M20 20l-3.5-3.5\"/></svg>", "cola": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M8 6h13M8 12h13M8 18h13\"/><circle cx=\"3.5\" cy=\"6\" r=\"1\"/><circle cx=\"3.5\" cy=\"12\" r=\"1\"/><circle cx=\"3.5\" cy=\"18\" r=\"1\"/></svg>"};
@@ -155,6 +159,7 @@ ICON.insumos = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strok
 ICON.tablero = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>';
 const MAX_OPS = 5, PHOTO_MAX = 30; // fotos por etapa: una por par o artículo
 let presence = {}, loginsData = [], hbTimer = null, sessionSince = 0, pendingLoginType = null;
+const pendingProof = {in:null, out:null, exp:null}; // comprobantes de transferencia por guardar (data URL)
 let pendingPhotos = {recepcion:{}, entrega:{}}; // fotos por tomar, por unidad ("clasicos:1" → {data, thumb})
 
 /* ---------- Utilidades ---------- */
@@ -244,7 +249,7 @@ function clients(){
 function msgReceipt(o){
   const l = loyalty(o.phone);
   let m = `Hola ${o.name} 👋\nRecibimos tus artículos en ${settings.business}.\n\n🧾 Pedido N° ${numTxt(o)}\n👟 ${itemsText(o)}\n💵 Total: ${money(o.total)}`;
-  if(o.expressFee) m += `\n⚡ Servicio express: +${money(o.expressFee)}`;
+  if(o.expressFee) m += `\n⚡ Servicio express${o.expressPairs?` (${o.expressPairs} ${o.expressPairs===1?"par":"pares"})`:""}: +${money(o.expressFee)}`;
   if(o.promoDisc) m += `\n🏷️ Promoción ${o.promoName}: -${money(o.promoDisc)}`;
   if(o.manualDisc) m += `\n🏷️ Descuento ${o.manualPct}%: -${money(o.manualDisc)}`;
   if(o.loyaltyRedeemed && o.discount) m += `\n🎁 Descuento fidelidad: -${money(o.discount)}`;
@@ -395,7 +400,7 @@ async function enterSandbox(d){
   clearSandbox();
   const day = n => Date.now() - n*DAY, u = "pruebas", item = (k,q) => { const x = DEFAULT_SERVICES.find(y => y.key===k); return {key:k, label:x.label, qty:q, price:x.price}; };
   const mk = (n, name, items, extra) => { const t = r2(items.reduce((a,i) => a + i.qty*i.price, 0)); return Object.assign({id:"demo"+n, num:"T"+String(n).padStart(6,"0"), name, phone:"", phoneKey:"", items, subtotal:t, discount:0, discountPct:0, total:t, abono:t, paidFull:true, method:"Efectivo", notes:"Pedido de ejemplo", status:"recibido", createdAt:day(1), dueDate:todayStr(1), dueTime:"17:00", loyaltyRedeemed:false, createdBy:u, photos:{recepcion:0,entrega:0}, avisoOk:true, promoOk:false}, extra||{}); };
-  const demo = [mk(1,"Cliente de ejemplo 1",[item("clasicos",2)]), mk(2,"Cliente de ejemplo 2",[item("botas",1)],{status:"produccion",produccionAt:day(0.5),produccionBy:u}), mk(3,"Cliente de ejemplo 3",[item("gamuza",1)],{status:"listo",produccionAt:day(0.8),produccionBy:u,readyAt:day(0.1),listoBy:u,abono:0,paidFull:false})];
+  const demo = [mk(1,"Cliente de ejemplo 1",[item("clasicos",2)],{expressFee:2,expressPairs:2,total:10,abono:10}), mk(2,"Cliente de ejemplo 2",[item("botas",1)],{status:"produccion",produccionAt:day(0.5),produccionBy:u}), mk(3,"Cliente de ejemplo 3",[item("gamuza",1)],{status:"listo",produccionAt:day(0.8),produccionBy:u,readyAt:day(0.1),listoBy:u,abono:0,paidFull:false})];
   const st = normSettings({business:"Shoe Cleaning (PRUEBAS)", prefix:"T", nextNumber:4}); st.users = [{u, name:d.name||"Pruebas", role:"admin", salt:"-", h:"-"}];
   try{
     const put = (k,v) => localStorage.setItem(SBX+k, v);
@@ -404,6 +409,19 @@ async function enterSandbox(d){
     sessionStorage.setItem("sc_sandbox","1");
   }catch(e){ toast("Este navegador no permite el modo pruebas"); return; }
   location.reload();
+}
+function sandboxHelp(){
+  openSheet(`<h2>🧪 Modo Tester</h2><p class="muted" style="margin:0">Estás practicando con datos de ejemplo. Todo se guarda solo en este equipo y se borra al salir: <b>no afecta al negocio ni a las demás personas</b>.</p>
+    <span class="lbl" style="margin-top:14px">Qué probar</span>
+    <ol class="small" style="margin:4px 0 10px;padding-left:20px;line-height:1.6">
+      <li><b>Nuevo</b>: registra un pedido, toma una foto por par, prueba el <b>servicio express</b> (eliges cuántos pares), un descuento y una promoción.</li>
+      <li>Elige <b>Transferencia</b> y toma la foto del comprobante.</li>
+      <li><b>Taller</b>: pasa el pedido a producción y luego a listo.</li>
+      <li><b>Entregas</b>: cobra y entrega con la foto de cada par.</li>
+      <li><b>Gastos</b> y <b>Cierre de caja</b>: registra un gasto y revisa el cierre.</li>
+      <li>Toca tu nombre arriba → <b>Ver como Recepción / Administrador</b> para ver cómo trabaja cada rol.</li>
+    </ol>
+    <div class="stack"><button class="btn block" data-close>Entendido</button></div>`);
 }
 function exitSandbox(){ try{ sessionStorage.removeItem("sc_sandbox"); sessionStorage.removeItem("sc_draft"); }catch(e){} clearSandbox(); location.reload(); }
 function sandboxRole(r){ settings.users = users().map(x => x.u===me.u ? Object.assign({}, x, {role:r}) : x); saveLocal(); me = Object.assign({}, me, {role:r}); view = HOME[r]; draft = null; closeSheet(); render(); toast("Ahora ves la app como " + ROLE[r]); }
@@ -787,7 +805,7 @@ function ticketHTML(o){
   return `<article class="ticket s-${o.status} ${dueCls(o)}">
     <div class="body" data-open="${esc(o.id)}" role="button" tabindex="0" aria-label="Ver pedido ${esc(o.num)}">
       <div class="head"><span class="headl"><span class="num">N° ${esc(numTxt(o))}</span>${flagHTML(o)}</span><span class="status">${st.ic} ${st.l}</span></div>
-      <div class="name">${esc(o.name)}${o.expressFee?'<span class="loyal-tag express">⚡ Express</span>':""}${o.loyaltyRedeemed?'<span class="loyal-tag">Fidelidad -'+esc(o.discountPct||0)+'%</span>':""}${o.promoName?'<span class="loyal-tag">'+esc(o.promoName)+'</span>':""}${o.manualDisc?'<span class="loyal-tag">-'+esc(o.manualPct)+'%</span>':""}</div>
+      <div class="name">${esc(o.name)}${o.expressFee?'<span class="loyal-tag express">⚡ Express'+(o.expressPairs?' ×'+esc(o.expressPairs):'')+'</span>':""}${o.loyaltyRedeemed?'<span class="loyal-tag">Fidelidad -'+esc(o.discountPct||0)+'%</span>':""}${o.promoName?'<span class="loyal-tag">'+esc(o.promoName)+'</span>':""}${o.manualDisc?'<span class="loyal-tag">-'+esc(o.manualPct)+'%</span>':""}</div>
       <div class="items">${esc(itemsText(o))}</div>
       <div class="meta">
         <span>${o.status==="entregado"?"Entregado "+fmtDate(o.deliveredAt||o.createdAt):'Entrega: <span class="'+(late?"late":"")+'">'+dueTxt(o)+(late?" · atrasado":"")+"</span>"}</span>
@@ -811,17 +829,17 @@ function progressHTML(o){
 
 /* ---------- Vista: Nuevo pedido ---------- */
 // Copia del pedido a medio llenar (solo en esta pestaña; se borra al registrar, descartar o cerrar sesión)
-function keepDraft(){ try{ if(draft && me) sessionStorage.setItem("sc_draft", JSON.stringify({u:me.u, at:Date.now(), draft, ph:pendingPhotos.recepcion})); }catch(e){} }
+function keepDraft(){ try{ if(draft && me) sessionStorage.setItem("sc_draft", JSON.stringify({u:me.u, at:Date.now(), draft, ph:pendingPhotos.recepcion, pf:pendingProof.in})); }catch(e){} }
 function dropDraft(){ try{ sessionStorage.removeItem("sc_draft"); }catch(e){} }
 let draftTried = false;
 function restoreDraft(){
   if(draftTried || !me) return; draftTried = true;
   try{ const k = JSON.parse(sessionStorage.getItem("sc_draft")||"null");
-    if(k && k.u===me.u && Date.now()-k.at < 60*60000){ const base = draft; draft = Object.assign({}, base, k.draft, {qty:Object.assign({}, base.qty, k.draft.qty), price:Object.assign({}, base.price, k.draft.price)}); pendingPhotos.recepcion = k.ph || {}; toast("Recuperamos el pedido que estabas llenando"); } }catch(e){}
+    if(k && k.u===me.u && Date.now()-k.at < 60*60000){ const base = draft; draft = Object.assign({}, base, k.draft, {qty:Object.assign({}, base.qty, k.draft.qty), price:Object.assign({}, base.price, k.draft.price)}); pendingPhotos.recepcion = k.ph || {}; pendingProof.in = k.pf || null; toast("Recuperamos el pedido que estabas llenando"); } }catch(e){}
 }
 function newDraft(){
-  pendingPhotos.recepcion = {};
-  draft = {name:"", phone:"", qty:{}, price:{}, due: todayStr(settings.deliveryDays), dueTime:"18:00", express:false, abonoMode:"total", abono:"", method:"Efectivo", notes:"", useReward:true, avisoOk:false, promoOk:false, promoId:"", promoUnits:"", promoReq:false, manualOn:false, manualPct:""};
+  pendingPhotos.recepcion = {}; pendingProof.in = null;
+  draft = {name:"", phone:"", qty:{}, price:{}, due: todayStr(settings.deliveryDays), dueTime:"18:00", express:false, expressN:null, abonoMode:"total", abono:"", method:"Efectivo", notes:"", useReward:true, avisoOk:false, promoOk:false, promoId:"", promoUnits:"", promoReq:false, manualOn:false, manualPct:""};
   settings.services.forEach(s => { draft.qty[s.key]=0; draft.price[s.key]=fmt2(s.price); });
 }
 // Descuentos: promoción del día + descuento manual (máx. 15%) se pueden sumar.
@@ -859,10 +877,12 @@ function calc(){
   const manualDisc = r2((subtotal - pc.disc) * manualPct/100);
   const loyalDisc = apply ? r2(subtotal*settings.loyaltyPct/100) : 0;
   const discount = r2(pc.disc + manualDisc + loyalDisc);
-  const express = draft.express && items.length ? EXPRESS_FEE : 0; // se suma después de los descuentos
+  const pairsTotal = items.reduce((t,i) => t + i.qty, 0);
+  const expressN = draft.express && pairsTotal ? Math.min(pairsTotal, Math.max(1, Math.round(draft.expressN || pairsTotal))) : 0; // por defecto, todos los pares
+  const express = r2(expressN * EXPRESS_FEE); // se suma después de los descuentos
   const total = r2(subtotal-discount+express);
   const abono = draft.abonoMode==="total" ? total : draft.abonoMode==="nada" ? 0 : r2(Math.min(total, Math.max(0, parseNum(draft.abono))));
-  return {items, subtotal, discount, total, abono, saldo: Math.max(0, r2(total-abono)), l, apply, promo, pc, manualPct, manualDisc, loyalDisc, express};
+  return {items, subtotal, discount, total, abono, saldo: Math.max(0, r2(total-abono)), l, apply, promo, pc, manualPct, manualDisc, loyalDisc, express, expressN, pairsTotal};
 }
 function discHTML(c){
   const today = promosToday(), x = c.promo;
@@ -885,6 +905,17 @@ function bindDisc(){
   const mo = $("#d_mon"); if(mo) mo.onchange = e => { draft.manualOn = e.target.checked; if(draft.manualOn) draft.useReward = false; redo(); if(draft.manualOn && $("#d_mpct")) $("#d_mpct").focus(); };
   const mp = $("#d_mpct"); if(mp) mp.oninput = e => { draft.manualPct = e.target.value; if(parseNum(e.target.value) > MANUAL_MAX) toast(`El descuento manual es de máximo ${MANUAL_MAX}%`); refreshNew(); };
 }
+// Express: se elige cuántos pares de la orden lo piden ($1 por par)
+function expressHTML(c){
+  if(!draft.express) return "";
+  if(!c.pairsTotal) return `<p class="small muted" style="margin:8px 0 0">Agrega artículos para elegir cuántos pares son express.</p>`;
+  return `<div class="expn"><span>Pares con express</span><div class="step"><button type="button" data-expdec aria-label="Menos pares express">−</button><span id="expn">${c.expressN}</span><button type="button" data-expinc aria-label="Más pares express">+</button></div><small>de ${c.pairsTotal} · +${money(c.express)}</small></div>`;
+}
+function bindExpress(){
+  const step = d => { const c = calc(); if(!c.pairsTotal) return; draft.expressN = Math.min(c.pairsTotal, Math.max(1, c.expressN + d)); refreshNew(); };
+  document.querySelectorAll("[data-expinc]").forEach(b => b.onclick = () => step(1));
+  document.querySelectorAll("[data-expdec]").forEach(b => b.onclick = () => step(-1));
+}
 function viewNew(){
   const c = calc();
   let svc = "";
@@ -903,7 +934,7 @@ function viewNew(){
   <div id="reward">${rewardHTML(c)}</div>
   <div class="lbl">Artículos</div>
   <div class="panel">${svc}</div>
-  <label class="ck expressck"><input type="checkbox" id="f_express" ${draft.express?"checked":""}> <span>⚡ <b>Servicio express</b> (+${money(EXPRESS_FEE)} por pedido)</span></label>
+  <div class="expressck"><label class="ck"><input type="checkbox" id="f_express" ${draft.express?"checked":""}> <span>⚡ <b>Servicio express</b> (+${money(EXPRESS_FEE)} por par)</span></label><div id="expbox">${expressHTML(c)}</div></div>
   <div class="lbl">Entrega estimada</div>
   <div class="two">
     <div class="field"><label for="f_due">Fecha</label><input class="input" id="f_due" type="date" min="${todayStr()}" value="${esc(draft.due)}"></div>
@@ -918,6 +949,7 @@ function viewNew(){
     <div class="seg" role="group"><button type="button" data-ab="total" aria-pressed="${draft.abonoMode==="total"}">Pagado</button><button type="button" data-ab="abono" aria-pressed="${draft.abonoMode==="abono"}">Abono</button><button type="button" data-ab="nada" aria-pressed="${draft.abonoMode==="nada"}">Paga al retirar</button></div>
   </div>
   ${draft.abonoMode==="abono"?`<div class="field"><label for="f_abono">Monto del abono</label><input class="input" id="f_abono" type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off" placeholder="0,00" value="${esc(draft.abono)}"></div>`:""}
+  <div id="pfw_in"></div>
   ${pickerHTML("recepcion", photoUnits(c.items))}
   <div class="field"><label for="f_notes">Notas (opcional)</label><input class="input" id="f_notes" placeholder="Ej. mancha en la punta, cordones aparte" value="${esc(draft.notes)}"></div>
   <div class="panel pad consent">
@@ -933,7 +965,7 @@ function totalsHTML(c){
     ${c.pc && c.pc.disc?`<div style="color:var(--ready)"><span>Promoción: ${esc(c.promo.name)}</span><span>−${money(c.pc.disc)}</span></div>`:""}
     ${c.manualDisc?`<div style="color:var(--ready)"><span>Descuento manual ${String(c.manualPct).replace(".",",")}%</span><span>−${money(c.manualDisc)}</span></div>`:""}
     ${c.loyalDisc?`<div style="color:var(--ready)"><span>Descuento fidelidad ${settings.loyaltyPct}%</span><span>−${money(c.loyalDisc)}</span></div>`:""}
-    ${c.express?`<div><span>⚡ Servicio express</span><span>+${money(c.express)}</span></div>`:""}
+    ${c.express?`<div><span>⚡ Servicio express · ${c.expressN} ${c.expressN===1?"par":"pares"}</span><span>+${money(c.express)}</span></div>`:""}
     <div class="big"><span>Total</span><span>${money(c.total)}</span></div>
     <div><span>Abono</span><span>${money(c.abono)}</span></div>
     <div><span><b>Saldo</b></span><span><b>${money(c.saldo)}</b></span></div>
@@ -952,6 +984,8 @@ function refreshNew(){
   $("#reward").innerHTML = rewardHTML(c);
   const r = $("#f_reward"); if(r) r.onchange = e => { draft.useReward = e.target.checked; if(draft.useReward){ draft.promoId = ""; draft.manualOn = false; } const box = $("#disc"); if(box){ box.innerHTML = discHTML(calc()); bindDisc(); } refreshNew(); };
   const sv = $("#d_save"); if(sv) sv.textContent = "−" + money(c.pc.disc);
+  const eb = $("#expbox"); if(eb && draft.express){ eb.innerHTML = expressHTML(c); bindExpress(); }
+  refreshProofIn();
   // Si cambian los artículos, cambian los espacios para fotos (una por par)
   const units = photoUnits(c.items), pp = $("#pp_recepcion");
   if(pp && pp.dataset.sig !== units.map(u => u.slot).join(",")){
@@ -991,14 +1025,16 @@ async function submitNew(){
   const phs = units.filter(u => pendingPhotos.recepcion[u.slot]).map(u => Object.assign({slot:u.slot, label:u.label}, pendingPhotos.recepcion[u.slot]));
   const miss = units.length - phs.length;
   if(miss && !confirm(`Falta${miss===1?"":"n"} ${miss} foto${miss===1?"":"s"} de recepción (una por par o artículo). Las fotos protegen al negocio ante reclamos.\n\n¿Registrar el pedido igual?`)) return;
+  const proofData = proofInVisible() ? pendingProof.in : null;
   const o = {id:uid(), num:"", name:draft.name.trim(), phone:draft.phone.trim(), phoneKey:phoneKey(draft.phone),
     items:c.items, subtotal:c.subtotal, discount:c.discount, discountPct:c.apply?settings.loyaltyPct:0, total:c.total,
     ...(c.pc.disc ? {promoName:c.promo.name, promoDisc:c.pc.disc} : {}), ...(c.manualDisc ? {manualPct:c.manualPct, manualDisc:c.manualDisc} : {}),
     abono:c.abono, paidFull:c.saldo<=0, method:draft.method, notes:draft.notes.trim(),
-    status:"recibido", createdAt:Date.now(), dueDate:draft.due, dueTime:draft.dueTime, ...(c.express ? {expressFee:c.express} : {}), loyaltyRedeemed:c.apply, createdBy:me?me.u:"", photos:{recepcion:phs.length, entrega:0}, avisoOk:true, promoOk:!!draft.promoOk};
+    status:"recibido", createdAt:Date.now(), dueDate:draft.due, dueTime:draft.dueTime, ...(c.express ? {expressFee:c.express, expressPairs:c.expressN} : {}), ...(proofData ? {proofs:1} : {}), loyaltyRedeemed:c.apply, createdBy:me?me.u:"", photos:{recepcion:phs.length, entrega:0}, avisoOk:true, promoOk:!!draft.promoOk};
   saving = true; const sb = $("#save"); if(sb){ sb.disabled = true; sb.textContent = "Guardando…"; }
   try{ o.num = await takeNumber(); await putOrder(o); if(!cloud) await saveSettings(); }
   catch(err){ saving = false; if(sb){ sb.disabled = false; sb.textContent = "Registrar pedido"; } toast("No se pudo registrar. Revisa tu conexión."); return; }
+  try{ if(proofData) await saveReceipt({ref:o.id, kind:"abono", num:o.num, data:proofData}); }catch(err){ toast("El pedido se guardó, pero no el comprobante"); }
   try{ for(const p of phs) await savePhoto({orderId:o.id, num:o.num, stage:"recepcion", data:p.data, at:Date.now(), by:me?me.u:"", slot:p.slot, label:p.label}, p.thumb); }
   catch(err){ toast("El pedido se guardó, pero no las fotos"); }
   finally { saving = false; }
@@ -1044,16 +1080,21 @@ function deliverSheet(o){
     <p><span class="num">N° ${esc(numTxt(o))}</span> · ${esc(o.name)}<br><span class="muted">${esc(itemsText(o))}</span></p>
     ${s>0?`<div class="panel pad"><div class="totals"><div class="big"><span>Cobrar saldo</span><span>${money(s)}</span></div></div>
     <div class="field" style="margin-top:12px"><span class="lbl">Medio de pago</span><div class="seg" role="group" id="dm"><button type="button" aria-pressed="true">Efectivo</button><button type="button" aria-pressed="false">Transferencia</button></div></div></div>`:`<p class="muted">El pedido ya está pagado.</p>`}
+    <div id="pfw_out"></div>
     ${pickerHTML("entrega", units, refs)}
     <p class="small muted" style="margin:-6px 0 10px">La miniatura pequeña muestra cómo llegó cada par, para comparar.</p>
     <div class="stack"><button class="btn ok block" id="doDeliver">${s>0?"Cobrar "+money(s)+" y entregar":"Confirmar entrega"}</button><button class="btn ghost block" data-close>Cancelar</button></div>`);
   const dm = $("#dm");
+  pendingProof.out = null;
+  const proofOutOn = () => s>0 && !!dm && dm.querySelector('[aria-pressed="true"]').textContent==="Transferencia";
+  const refreshProofOut = f => mountProof("out", "#pfw_out", proofOutOn(), "Del saldo que cobra ahora. ", f);
+  refreshProofOut(true);
   bindPicker("entrega", units, refs);
   if(photoCount(o)) loadThumbs(o.id).then(list => {
     list.filter(p => p.stage==="recepcion" && p.slot).forEach(p => { refs[p.slot] = p; });
     const r = $("#pp_entrega"); if(r){ r.outerHTML = pickerHTML("entrega", units, refs); bindPicker("entrega", units, refs); }
   }).catch(() => {});
-  if(dm) dm.querySelectorAll("button").forEach(b=>b.onclick=()=>dm.querySelectorAll("button").forEach(x=>x.setAttribute("aria-pressed", x===b)));
+  if(dm) dm.querySelectorAll("button").forEach(b=>b.onclick=()=>{ dm.querySelectorAll("button").forEach(x=>x.setAttribute("aria-pressed", x===b)); refreshProofOut(); });
   $("#doDeliver").onclick = async (ev) => {
     const btn = ev.currentTarget; if(btn.disabled) return;
     const phs = units.filter(u => pendingPhotos.entrega[u.slot]).map(u => Object.assign({slot:u.slot, label:u.label}, pendingPhotos.entrega[u.slot]));
@@ -1063,9 +1104,11 @@ function deliverSheet(o){
     const m = dm ? dm.querySelector('[aria-pressed="true"]').textContent : null;
     const patch = {status:"entregado", deliveredAt:Date.now(), paidFull:true, deliveredBy:me?me.u:"", cobradoEntrega:s};
     if(m) patch.methodFinal = m;
+    const pdata = proofOutOn() ? pendingProof.out : null; if(pdata) patch.proofs = (o.proofs||0) + 1;
     if(phs.length) patch.photos = Object.assign({recepcion:0}, o.photos||{}, {entrega:Math.min(PHOTO_MAX, ((o.photos||{}).entrega||0)+phs.length)});
     try{ for(const p of phs) await savePhoto({orderId:o.id, num:o.num, stage:"entrega", data:p.data, at:Date.now(), by:me?me.u:"", slot:p.slot, label:p.label}, p.thumb); }catch(err){ toast("No se pudieron guardar las fotos"); }
-    await patchOrder(o.id, patch); pendingPhotos.entrega = {}; render();
+    try{ if(pdata) await saveReceipt({ref:o.id, kind:"saldo", num:o.num, data:pdata}); }catch(err){ toast("No se pudo guardar el comprobante"); }
+    await patchOrder(o.id, patch); pendingPhotos.entrega = {}; pendingProof.out = null; render();
     const fresh = orders.find(x=>x.id===o.id);
     openSheet(`<h2>Entregado ✓</h2><p>Envía un agradecimiento con el avance de su tarjeta de fidelidad. Así vuelve más pronto.</p>
       <div class="stack"><a class="btn wa block" href="${esc(waLink(fresh.phone,msgThanks(fresh)))}" target="_blank" rel="noopener" data-close>${svgWA} Enviar agradecimiento</a><button class="btn ghost block" data-close>Cerrar</button></div>`);
@@ -1082,7 +1125,7 @@ function orderSheet(id){
       ${o.promoDisc?`<div style="color:var(--ready)"><span>Promoción: ${esc(o.promoName)}</span><span>−${money(o.promoDisc)}</span></div>`:""}
       ${o.manualDisc?`<div style="color:var(--ready)"><span>Descuento manual ${esc(o.manualPct)}%</span><span>−${money(o.manualDisc)}</span></div>`:""}
       ${o.loyaltyRedeemed && o.discount?`<div style="color:var(--ready)"><span>Descuento fidelidad</span><span>−${money(o.discount)}</span></div>`:""}
-      ${o.expressFee?`<div><span>⚡ Servicio express</span><span>+${money(o.expressFee)}</span></div>`:""}
+      ${o.expressFee?`<div><span>⚡ Servicio express${o.expressPairs?` · ${esc(o.expressPairs)} ${o.expressPairs===1?"par":"pares"}`:""}</span><span>+${money(o.expressFee)}</span></div>`:""}
       <div class="big"><span>Total</span><span>${money(o.total)}</span></div>
       <div><span>Saldo</span><span>${money(saldo(o))}</span></div></div></div>
     ${o.notes?`<p><b>Notas:</b> ${esc(o.notes)}</p>`:""}
@@ -1090,6 +1133,7 @@ function orderSheet(id){
     <div class="small"><b>Fidelidad:</b> ${l.visits}/${settings.loyaltyVisits} visitas</div>${punchHTML(l.visits)}
     <span class="lbl" style="margin-top:16px">Fotos · una por par o artículo (toca para ampliar)</span>
     <div id="phbox" class="small muted">${photoCount(o)?"Cargando fotos…":"Sin fotos."}</div>
+    <div id="prbox"></div>
     <span class="lbl" style="margin-top:16px">Estado</span>
     ${o.status==="entregado" && !isAdmin() ? `<p class="small muted" style="margin:0">Entregado. Solo el administrador puede deshacer una entrega.</p>` : `<div class="stwrap" role="group" id="stSeg">${FLOW.map(k=>`<button type="button" data-st="${k}" aria-pressed="${o.status===k}">${ST[k].ic} ${ST[k].l.replace(" para entregar","")}</button>`).join("")}</div>`}
     <div class="stack">
@@ -1097,7 +1141,7 @@ function orderSheet(id){
       ${isAdmin()?`<button class="btn danger block" id="del">Eliminar pedido</button>`:""}
       <button class="btn ghost block" data-close>Cerrar</button>
     </div>`);
-  renderPhotoPanel(o);
+  renderPhotoPanel(o); renderProofs(o);
   if($("#fixNum")) $("#fixNum").onclick = () => fixNumber(o);
   if($("#stSeg")) $("#stSeg").querySelectorAll("[data-st]").forEach(b => b.onclick = async () => {
     if(busy.has(o.id)) return; busy.add(o.id); setTimeout(()=>busy.delete(o.id), 350);
@@ -1306,7 +1350,7 @@ function viewSettings(){
   </div>
   <div class="lbl">Respaldo de fotos</div>
   <div class="panel pad">
-    <p class="small muted" style="margin:0 0 10px">Descarga las fotos en un archivo ZIP. Cada foto lleva el N° de ticket en el nombre (por ejemplo B000575_recepcion_1_Zapatos-clasicos-1.webp). Las fotos se borran ${settings.photoDays} días después de entregado el pedido: descárgalas antes si las necesitas.</p>
+    <p class="small muted" style="margin:0 0 10px">Descarga las fotos en un archivo ZIP. Cada foto lleva el N° de ticket en el nombre (por ejemplo B000575_recepcion_1_Zapatos-clasicos-1.webp). Las fotos se borran ${settings.photoDays} días después de entregado el pedido: descárgalas antes si las necesitas. Los comprobantes de transferencia también van en el ZIP y se guardan ${RECEIPT_DAYS} días.</p>
     <div class="two"><button class="btn ghost block" data-zipdays="1">Hoy</button><button class="btn ghost block" data-zipdays="7">Últimos 7 días</button></div>
     <button class="btn ghost block" data-zipdays="31" style="margin-top:8px">Últimos 30 días</button>
   </div>
@@ -1435,8 +1479,9 @@ function bind(){
     $("#f_name").oninput = e => { draft.name = e.target.value; showSuggest(); };
     $("#f_due").onchange = e => draft.due = e.target.value;
     $("#f_time").onchange = e => draft.dueTime = e.target.value;
-    $("#f_express").onchange = e => { draft.express = e.target.checked; refreshNew(); };
-    $("#f_method").onchange = e => draft.method = e.target.value;
+    $("#f_express").onchange = e => { draft.express = e.target.checked; if(!draft.express){ draft.expressN = null; const eb = $("#expbox"); if(eb) eb.innerHTML = ""; } refreshNew(); };
+    bindExpress();
+    $("#f_method").onchange = e => { draft.method = e.target.value; refreshProofIn(); };
     $("#f_notes").oninput = e => draft.notes = e.target.value;
     $("#f_aviso").onchange = e => draft.avisoOk = e.target.checked;
     $("#f_promo").onchange = e => draft.promoOk = e.target.checked;
@@ -1450,6 +1495,7 @@ function bind(){
     bindDisc();
     $("#save").onclick = submitNew;
     bindPicker("recepcion", photoUnits(calc().items));
+    refreshProofIn(true);
   }
   if(view==="ajustes"){
     $("#saveSet").onclick = saveSettingsForm;
@@ -1478,7 +1524,7 @@ window.addEventListener("online", () => { showSync(); setTimeout(assignPending, 
 window.addEventListener("offline", showSync);
 let purgeDone = false;
 function onData(){
-  if(isAdmin() && !purgeDone){ purgeDone = true; setTimeout(() => purgeOldPhotos().catch(()=>{}), 8000); }
+  if(isAdmin() && !purgeDone){ purgeDone = true; setTimeout(() => purgeOldPhotos().catch(()=>{}), 8000); setTimeout(() => purgeOldReceipts().catch(()=>{}), 12000); }
   renderNotices();
   if(view==="nuevo"){ if($("#totals")) refreshNew(); return; }
   if(view==="ajustes") return; // no borrar lo que se está escribiendo
@@ -1650,6 +1696,115 @@ async function renderPhotoPanel(o, opts = {}){
     }catch(err){ toast(photoErr(err)); }
   });
 }
+/* ---------- Comprobantes de transferencia ---------- */
+// Foto del comprobante cuando se paga por transferencia (pago del pedido, saldo al entregar o gasto).
+// Se comprime a ~30-70 KB (WebP; JPEG si el navegador no lo permite) y se guarda RECEIPT_DAYS (90) días:
+// en la nube (colección receipts) y en este equipo (IndexedDB). El administrador borra los vencidos de la nube
+// una vez al día y cada equipo borra los suyos al abrir la app.
+async function compressReceipt(file){
+  if(!file || !/^image\//.test(file.type || "")) throw new Error("tipo");
+  if(file.size > PHOTO_IN_MAX) throw new Error("grande");
+  const img = await new Promise((res, rej) => { const u = URL.createObjectURL(file); const i = new Image(); i.onload = () => { URL.revokeObjectURL(u); res(i); }; i.onerror = () => { URL.revokeObjectURL(u); rej(new Error("img")); }; i.src = u; });
+  let cv = drawScaled(img, 1000), q = 0.62, data = encodeCanvas(cv, q); // 1000 px: se lee el texto del comprobante
+  while(data.length > 70000 && q > 0.3){ q -= 0.07; data = encodeCanvas(cv, q); }
+  cv.width = cv.height = 0;
+  if(data.length > 70000){ cv = drawScaled(img, 800); data = encodeCanvas(cv, 0.5); cv.width = cv.height = 0; }
+  img.src = "";
+  if(data.length > 110000) throw new Error("grande");
+  return data;
+}
+let ridbP = null;
+function ridb(){
+  if(ridbP) return ridbP;
+  ridbP = new Promise((res, rej) => { const r = indexedDB.open(RECEIPT_DB, 1); r.onupgradeneeded = () => { const st = r.result.createObjectStore("receipts", {keyPath:"id"}); st.createIndex("ref","ref"); st.createIndex("at","at"); }; r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+  return ridbP;
+}
+async function rPut(rec){ const d = await ridb(); return new Promise((res, rej) => { const t = d.transaction("receipts","readwrite"); t.objectStore("receipts").put(rec); t.oncomplete = res; t.onerror = () => rej(t.error); }); }
+async function rByRef(ref){ const d = await ridb(); return new Promise((res, rej) => { const r = d.transaction("receipts").objectStore("receipts").index("ref").getAll(ref); r.onsuccess = () => res(r.result||[]); r.onerror = () => rej(r.error); }); }
+async function rSince(since){ const d = await ridb(); return new Promise((res, rej) => { const r = d.transaction("receipts").objectStore("receipts").index("at").getAll(IDBKeyRange.lowerBound(since)); r.onsuccess = () => res(r.result||[]); r.onerror = () => rej(r.error); }); }
+async function rPurgeLocal(cutoff){
+  cutoff = cutoff || (Date.now() - RECEIPT_DAYS*DAY); const d = await ridb();
+  return new Promise((res, rej) => { const t = d.transaction("receipts","readwrite"); let n = 0; const rq = t.objectStore("receipts").index("at").openCursor(IDBKeyRange.upperBound(cutoff));
+    rq.onsuccess = () => { const c = rq.result; if(c){ c.delete(); n++; c.continue(); } }; t.oncomplete = () => res(n); t.onerror = () => rej(t.error); });
+}
+async function saveReceipt({id, ref, kind, num, data}){
+  const rec = {id: id || uid(), ref:String(ref), kind, num:String(num||"").slice(0,40), data, at:Date.now(), by:me?me.u:""};
+  try{ await rPut(rec); }catch(e){} // copia en este equipo (90 días)
+  if(cloud && fb) await cloudWrite(fb.collection("receipts").doc(rec.id).set(rec), "El comprobante");
+  return rec.id;
+}
+async function loadReceipts(ref){
+  let list = []; try{ list = await rByRef(String(ref)); }catch(e){}
+  if(cloud && fb && navigator.onLine){
+    try{ const sn = await withTimeout(fb.collection("receipts").where("ref","==",String(ref)).get(), 6000); const have = new Set(list.map(x => x.id));
+      sn.docs.forEach(d => { const r = d.data(); if(!have.has(r.id)){ list.push(r); rPut(r).catch(()=>{}); } }); }catch(e){}
+  }
+  return list.filter(r => safeImg(r.data)).sort((a,b) => a.at - b.at);
+}
+async function purgeOldReceipts(){
+  const cutoff = Date.now() - RECEIPT_DAYS*DAY;
+  try{ await rPurgeLocal(cutoff); }catch(e){}
+  if(!(cloud && fb && isAdmin())) return 0;
+  const key = "sc_purger_" + (me.uid||me.u); try{ if(LS.getItem(key)===todayStr()) return 0; }catch(e){}
+  let n = 0;
+  try{ const sn = await withTimeout(fb.collection("receipts").where("at","<",cutoff).limit(400).get({source:"server"}), 15000);
+    for(const d of sn.docs){ await cloudWrite(d.ref.delete(), "El borrado del comprobante"); n++; } LS.setItem(key, todayStr()); }catch(e){}
+  if(n) toast(`Se borraron ${n} comprobantes de más de ${RECEIPT_DAYS} días`);
+  return n;
+}
+function proofHTML(key, why){
+  const p = pendingProof[key];
+  return `<div class="proofbox"><span class="lbl">🧾 Comprobante de transferencia (opcional)</span>
+    ${p ? `<div class="proofprev"><img src="${esc(safeImg(p))}" alt="Comprobante de transferencia"><button type="button" data-rmpf="${key}" aria-label="Quitar comprobante">×</button><small>${Math.round(p.length*0.75/1024)} KB</small></div>`
+        : `<div class="proofbtns"><label class="btn ghost" aria-label="Tomar foto del comprobante">📷 Cámara<input type="file" accept="image/*" capture="environment" hidden data-pf="${key}"></label><label class="btn ghost" aria-label="Elegir el comprobante de la galería">🖼️ Galería<input type="file" accept="image/*" hidden data-pf="${key}"></label></div>`}
+    <small class="muted">${why||""}Se guarda ${RECEIPT_DAYS} días en la nube y en este equipo.</small></div>`;
+}
+function mountProof(key, boxSel, visible, why, force){
+  const box = $(boxSel); if(!box) return;
+  const sig = (visible?1:0) + ":" + (pendingProof[key]?1:0);
+  if(!force && box.dataset.sig===sig) return;
+  box.dataset.sig = sig; box.innerHTML = visible ? proofHTML(key, why) : "";
+  const redo = () => mountProof(key, boxSel, visible, why, true);
+  box.querySelectorAll("[data-pf]").forEach(i => i.onchange = async e => { const f = e.target.files && e.target.files[0]; if(!f) return;
+    try{ pendingProof[key] = await compressReceipt(f); if(key==="in") keepDraft(); }catch(err){ toast(photoErr(err)); } redo(); });
+  box.querySelectorAll("[data-rmpf]").forEach(b => b.onclick = () => { pendingProof[key] = null; redo(); });
+}
+const proofInVisible = () => !!draft && draft.method==="Transferencia" && (draft.abonoMode==="total" || (draft.abonoMode==="abono" && parseNum(draft.abono) > 0));
+const refreshProofIn = f => mountProof("in", "#pfw_in", proofInVisible(), "Del pago que hace ahora. ", f);
+function showImage(u, cap){
+  const d = document.createElement("div"); d.className = "lightbox"; d.setAttribute("role","dialog"); d.setAttribute("aria-label","Imagen ampliada");
+  d.innerHTML = `<img alt="${esc(cap||"Comprobante")}" src="${esc(safeImg(u))}"><div class="cap">${esc(cap||"")}</div>`;
+  const onKey = e => { if(e.key==="Escape") close(); };
+  const close = () => { const im = d.querySelector("img"); if(im) im.removeAttribute("src"); d.remove(); document.removeEventListener("keydown", onKey); };
+  d.onclick = close; document.addEventListener("keydown", onKey); document.body.appendChild(d);
+}
+const KIND_TXT = {abono:"Pago al recibir", saldo:"Pago al entregar", gasto:"Gasto"};
+async function renderProofs(o){
+  const box = $("#prbox"); if(!box) return;
+  const transfer = o.method==="Transferencia" || o.methodFinal==="Transferencia";
+  let list = []; if(o.proofs || transfer){ try{ list = await loadReceipts(o.id); }catch(e){} }
+  const b = $("#prbox"); if(!b) return;
+  if(!list.length && !o.proofs && !transfer){ b.innerHTML = ""; return; }
+  const canAdd = transfer && list.length < 4;
+  b.innerHTML = `<span class="lbl" style="margin-top:16px">🧾 Comprobantes de transferencia · se guardan ${RECEIPT_DAYS} días</span>
+    ${list.length ? `<div class="thgrid">${list.map(r => `<button type="button" class="thb" data-rc="${esc(r.id)}"><img src="${esc(safeImg(r.data))}" alt="Comprobante" loading="lazy" decoding="async"><span>${esc(KIND_TXT[r.kind]||"Comprobante")}<br>${fmtDate(r.at)}</span></button>`).join("")}</div>`
+      : `<p class="small muted" style="margin:4px 0 8px">${o.proofs ? `Los comprobantes de este pedido ya se borraron (pasaron ${RECEIPT_DAYS} días).` : "Aún no hay comprobante de la transferencia."}</p>`}
+    ${canAdd ? `<div class="proofbtns"><label class="btn ghost" aria-label="Tomar foto del comprobante">📷 Cámara<input type="file" accept="image/*" capture="environment" hidden data-addpf></label><label class="btn ghost" aria-label="Elegir el comprobante de la galería">🖼️ Galería<input type="file" accept="image/*" hidden data-addpf></label></div>` : ""}`;
+  b.querySelectorAll("[data-rc]").forEach(x => x.onclick = () => { const r = list.find(y => y.id===x.dataset.rc); if(r) showImage(r.data, `${KIND_TXT[r.kind]||"Comprobante"} · ${fmtDate(r.at,{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"})}`); });
+  b.querySelectorAll("[data-addpf]").forEach(inp => inp.onchange = async e => { const f = e.target.files && e.target.files[0]; if(!f) return;
+    try{ const data = await compressReceipt(f); await saveReceipt({ref:o.id, kind:o.status==="entregado"?"saldo":"abono", num:o.num, data}); const n = (o.proofs||0) + 1; await patchOrder(o.id, {proofs:n}); o.proofs = n; toast("Comprobante guardado"); renderProofs(o); }
+    catch(err){ toast(photoErr(err)); } });
+}
+function receiptFiles(list){
+  const count = {};
+  return list.filter(r => safeImg(r.data)).sort((a,b) => (a.at||0) - (b.at||0)).map(r => {
+    const base = r.kind==="gasto" ? "gasto-" + new Date(r.at).toISOString().slice(0,10) : slugName(r.num || r.ref);
+    const key = base + r.kind; count[key] = (count[key]||0) + 1;
+    const mime = r.data.slice(5, r.data.indexOf(";")), ext = mime==="image/webp" ? "webp" : mime==="image/png" ? "png" : "jpg";
+    const bin = atob(r.data.split(",")[1]), data = new Uint8Array(bin.length); for(let i = 0; i < bin.length; i++) data[i] = bin.charCodeAt(i);
+    return {name:`${base}_comprobante-${r.kind}_${count[key]}.${ext}`, data};
+  });
+}
 // Respaldo de fotos: ZIP sin compresión (las fotos ya están comprimidas). Cada archivo empieza con el N° de ticket.
 const CRC_T = (() => { const t = new Uint32Array(256); for(let n = 0; n < 256; n++){ let c = n; for(let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
 const crc32 = b => { let c = 0xFFFFFFFF; for(let i = 0; i < b.length; i++) c = CRC_T[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
@@ -1685,10 +1840,11 @@ async function zipOrderPhotos(o){
     let list;
     if(cloud && fb){ const sn = await fb.collection("photos").where("orderId","==",o.id).get(); list = sn.docs.map(d => d.data()); }
     else list = await idbByOrder(o.id);
-    if(!list.length){ toast("Este pedido no tiene fotos guardadas"); return; }
-    list.forEach(p => { p.num = o.num; });
-    await saveFile(`fotos-${slugName(o.num)}.zip`, zipFiles(photoFiles(list)), "application/zip");
-    toast(`${list.length} foto${list.length===1?"":"s"} descargada${list.length===1?"":"s"}`);
+    const rl = await loadReceipts(o.id);
+    if(!list.length && !rl.length){ toast("Este pedido no tiene fotos guardadas"); return; }
+    list.forEach(p => { p.num = o.num; }); rl.forEach(r => { r.num = o.num; });
+    await saveFile(`fotos-${slugName(o.num)}.zip`, zipFiles(photoFiles(list).concat(receiptFiles(rl))), "application/zip");
+    toast(`${list.length + rl.length} archivo${list.length + rl.length===1?"":"s"} descargado${list.length + rl.length===1?"":"s"}`);
   }catch(e){ toast("No se pudieron descargar las fotos"); }
 }
 async function zipPhotosSince(days){
@@ -1698,9 +1854,11 @@ async function zipPhotosSince(days){
   try{
     const sn = await fb.collection("photos").where("at",">=",since).get();
     const list = sn.docs.map(d => d.data());
-    if(!list.length){ toast("No hay fotos en ese periodo"); return; }
+    let rl = []; try{ const rs = await fb.collection("receipts").where("at",">=",since).get(); rl = rs.docs.map(d => d.data()); }catch(e){}
+    if(!list.length && !rl.length){ toast("No hay fotos en ese periodo"); return; }
+    const numOf = {}; orders.forEach(o => { numOf[o.id] = o.num; }); rl.forEach(r => { r.num = numOf[r.ref] || r.num; });
     const byNum = {}; orders.forEach(o => { byNum[o.id] = o.num; }); list.forEach(p => { p.num = byNum[p.orderId] || p.num || "sin-numero"; });
-    const files = photoFiles(list), PART = 150, stamp = todayStr();
+    const files = photoFiles(list).concat(receiptFiles(rl)), PART = 150, stamp = todayStr();
     for(let i = 0, k = 1; i < files.length; i += PART, k++){
       const name = files.length > PART ? `fotos-shoe-cleaning-${stamp}-parte${k}.zip` : `fotos-shoe-cleaning-${stamp}.zip`;
       await saveFile(name, zipFiles(files.slice(i, i+PART)), "application/zip");
@@ -1829,7 +1987,7 @@ function viewTablero(){
   const attn = active.filter(o => ["late","today","tomorrow"].includes(dueLevel(o))).sort((a,b) => dueKey(a).localeCompare(dueKey(b)) || a.createdAt-b.createdAt).slice(0,8);
   // Personal
   const todayStrV = todayStr();
-  const staff = users().map(u => {
+  const staff = users().filter(u => u.role!=="pruebas").map(u => {
     const pid = u.uid || u.u, pr = presence[pid];
     const evs = loginsData.filter(e => e.u===u.u && e.day===todayStrV).sort((a,b) => a.at-b.at);
     const on = pr && !pr.offline && now - pr.lastSeen < 3*60000;
@@ -1999,7 +2157,7 @@ function execData(k, limited){
   const ss = stageStats(orders.filter(o => inR(o.createdAt) || inR(o.readyAt)));
   const slow = ss.slice(0,2).filter(x => x.n).sort((x,y) => y.avg-x.avg)[0];
   const prod = {}; P.forEach(o => (o.items||[]).forEach(i => { const p = prod[i.label] || (prod[i.label] = {qty:0, rev:0}); p.qty += i.qty; p.rev += i.qty*i.price; }));
-  { const ex = P.filter(o => o.expressFee); if(ex.length) prod["Servicio express"] = {qty:ex.length, rev:r2(ex.reduce((t,o) => t + o.expressFee, 0))}; }
+  { const ex = P.filter(o => o.expressFee); if(ex.length) prod["Servicio express"] = {qty:ex.reduce((t,o) => t + (o.expressPairs||1), 0), rev:r2(ex.reduce((t,o) => t + o.expressFee, 0))}; }
   const prodArr = Object.entries(prod).sort((x,y) => y[1].rev-x[1].rev);
   const st = {}; const addS = (u,f) => { if(!u) return; (st[u] = st[u] || {u, recibidos:0, etapas:0, entregas:0})[f]++; };
   orders.forEach(o => { if(inR(o.createdAt)) addS(o.createdBy,"recibidos"); ["produccion","listo"].forEach(s => { const t = s==="listo" ? o.readyAt : o[s+"At"]; if(inR(t)) addS(o[s+"By"],"etapas"); }); if(inR(o.deliveredAt)) addS(o.deliveredBy,"entregas"); });
@@ -2191,7 +2349,7 @@ const fmtQ = n => String(r3(n)).replace(".", ",");
 let expenses = [], supplies = [], expMonth = "mes", expDraft = null;
 function normExpense(e){
   const x = (e && typeof e === "object") ? e : {};
-  return {id:STR(x.id,40).replace(/[^A-Za-z0-9_-]/g,""), day:DATE(x.day) || todayStr(), at:TS(x.at), cat:catInfo(x.cat)[0], desc:STR(x.desc,200), provider:STR(x.provider,100),
+  return {id:STR(x.id,40).replace(/[^A-Za-z0-9_-]/g,""), day:DATE(x.day) || todayStr(), at:TS(x.at), cat:catInfo(x.cat)[0], desc:STR(x.desc,200), provider:STR(x.provider,100), proof:STR(x.proof,40),
     amount:NUM(x.amount,100000), method:x.method==="Transferencia" ? "Transferencia" : "Efectivo", by:STR(x.by,60),
     lines:Array.isArray(x.lines) ? x.lines.slice(0,10).filter(l => l && typeof l === "object").map(l => ({sid:STR(l.sid,40), name:STR(l.name,80), qty:NUM(l.qty,1e6), unit:STR(l.unit,20)})) : []};
 }
@@ -2325,6 +2483,7 @@ function expenseSheet(){
     <div class="field"><label for="ex_p">Proveedor (opcional)</label><input class="input" id="ex_p" maxlength="100" value="${esc(d.provider)}"></div>
     <div class="two"><div class="field"><label for="ex_a">Monto total</label><input class="input" id="ex_a" inputmode="decimal" placeholder="0,00" value="${esc(d.amount)}"></div>
       <div class="field"><label for="ex_m">Pagado con</label><select class="input" id="ex_m"><option ${d.method==="Efectivo"?"selected":""}>Efectivo</option><option ${d.method==="Transferencia"?"selected":""}>Transferencia</option></select></div></div>
+    <div id="pfw_exp"></div>
     ${admin ? `<div class="field"><label for="ex_day">Fecha</label><input class="input" type="date" id="ex_day" min="${todayStr(-Math.round((Date.now()-minDay.getTime())/DAY))}" max="${todayStr()}" value="${esc(d.day)}"></div>` : ""}
     <p class="small muted" style="margin:0 0 8px">Lo pagado en efectivo se resta del efectivo que debe haber en caja.</p>
     <div class="stack"><button class="btn block" id="ex_save">Guardar gasto</button><button class="btn ghost block" data-close>Cancelar</button></div>`);
@@ -2337,6 +2496,9 @@ function expenseSheet(){
   $("#ex_cat").querySelectorAll("[data-c]").forEach(b => b.onclick = () => { sync(); d.cat = b.dataset.c; if(d.cat!=="insumos") d.lines = []; expenseSheet(); });
   const al = $("#ex_addl"); if(al) al.onclick = () => { sync(); if(d.lines.length < 10) d.lines.push({sid:supplies[0].id, qty:""}); expenseSheet(); };
   document.querySelectorAll("[data-lr]").forEach(b => b.onclick = () => { sync(); d.lines.splice(+b.dataset.lr, 1); expenseSheet(); });
+  const refreshProofExp = f => mountProof("exp", "#pfw_exp", d.method==="Transferencia", "Del pago que hiciste. ", f);
+  refreshProofExp(true);
+  $("#ex_m").onchange = () => { sync(); refreshProofExp(); };
   $("#ex_save").onclick = async ev => {
     sync();
     const amount = r2(parseNum(d.amount)), desc = d.desc.trim();
@@ -2348,8 +2510,9 @@ function expenseSheet(){
     const day = admin ? (DATE(d.day) || todayStr()) : todayStr();
     const e = {id:uid(), day, at: day===todayStr() ? Date.now() : dayStart(day) + 12*3600000, cat:d.cat, desc, provider:d.provider.trim(), amount, method:d.method==="Transferencia"?"Transferencia":"Efectivo", by:me.u, lines};
     if(!e.provider) delete e.provider;
+    const pdata = e.method==="Transferencia" ? pendingProof.exp : null, rid = pdata ? uid() : null; if(rid) e.proof = rid;
     const btn = ev.currentTarget; btn.disabled = true; btn.textContent = "Guardando…";
-    try{ await addExpense(e); expDraft = null; closeSheet(); render(); toast(`Gasto de ${money(amount)} registrado${lines.length ? " · inventario actualizado" : ""}`); }
+    try{ await addExpense(e); if(pdata) await saveReceipt({id:rid, ref:e.id, kind:"gasto", data:pdata}); expDraft = null; pendingProof.exp = null; closeSheet(); render(); toast(`Gasto de ${money(amount)} registrado${lines.length ? " · inventario actualizado" : ""}`); }
     catch(err){ btn.disabled = false; btn.textContent = "Guardar gasto"; toast(cloud ? fbErr(err) : "No se pudo guardar el gasto"); }
   };
 }
@@ -2363,7 +2526,11 @@ function expDetailSheet(id){
       <div><span>Fecha</span><span>${fmtDate(expDayTs(e),{day:"numeric",month:"long",year:"numeric"})}</span></div>
       ${e.provider ? `<div><span>Proveedor</span><span>${esc(e.provider)}</span></div>` : ""}<div><span>Registró</span><span>@${esc(e.by)}</span></div>
       ${e.lines.map(x => `<div><span>📦 ${esc(x.name)}</span><span>+${fmtQ(x.qty)} ${esc(x.unit)}</span></div>`).join("")}</div></div>
+    ${e.proof?`<div id="pfx" class="small muted">Cargando comprobante…</div>`:""}
     <div class="stack">${isAdmin() ? `<button class="btn danger block" id="exDel">Borrar gasto</button>` : ""}<button class="btn ghost block" data-close>Cerrar</button></div>`);
+  if(e.proof) loadReceipts(e.id).then(list => { const b = $("#pfx"); if(!b) return; const r = list[0];
+    b.className = ""; b.innerHTML = r ? `<span class="lbl">🧾 Comprobante · se guarda ${RECEIPT_DAYS} días</span><div class="thgrid"><button type="button" class="thb" id="pfxb"><img src="${esc(safeImg(r.data))}" alt="Comprobante"><span>${fmtDate(r.at)}</span></button></div>` : `<p class="small muted">El comprobante ya se borró (pasaron ${RECEIPT_DAYS} días).</p>`;
+    const x = $("#pfxb"); if(x) x.onclick = () => showImage(r.data, "Comprobante del gasto"); }).catch(() => {});
   const del = $("#exDel");
   if(del) del.onclick = async () => {
     if(!confirm(`¿Borrar el gasto "${e.desc}" de ${money(e.amount)}?${e.lines.length ? "\n\nEl inventario no se descuenta solo: si hace falta, usa Contar en el insumo." : ""}`)) return;
@@ -2724,6 +2891,7 @@ async function initCloud(){
 
 loadLocal();
 loadLocalExp();
+rPurgeLocal().catch(()=>{}); // comprobantes de este equipo con más de 90 días
 if(cloud) initCloud();
 if(ready) restoreSession();
 if(me && !cloud){ recordLogin("apertura"); startPresence(); }

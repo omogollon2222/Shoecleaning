@@ -318,8 +318,22 @@ button.kpi{border:0;font:inherit;color:inherit;width:100%;cursor:pointer}
 .expressck{display:flex;gap:10px;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:0 0 14px;cursor:pointer}
 .expressck input{width:20px;height:20px;flex:none}
 .loyal-tag.express{background:#fef3c7;color:#8a4b00}
+.expressck{flex-direction:column;align-items:stretch;gap:0}
+.expressck>label.ck{display:flex;gap:10px;align-items:center;cursor:pointer}
+.expn{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px dashed var(--line);font-weight:600}
+.expn .step{display:flex;align-items:center;gap:6px}
+.expn .step button{width:40px;height:40px;border-radius:10px;border:1px solid var(--line);background:var(--foam);font-size:1.3rem;font-weight:800}
+.expn .step span{min-width:30px;text-align:center;font-size:1.2rem;font-weight:800}
+.expn small{color:var(--muted);font-weight:500}
+.proofbox{background:var(--surface);border:1px dashed var(--line);border-radius:12px;padding:12px 14px;margin:0 0 14px}
+.proofbtns{display:flex;gap:8px;margin:8px 0}
+.proofbtns .btn{flex:1;min-height:44px;cursor:pointer}
+.proofprev{position:relative;display:inline-block;margin:8px 0}
+.proofprev img{display:block;max-width:100%;max-height:160px;border-radius:10px;border:1px solid var(--line)}
+.proofprev button{position:absolute;top:-8px;right:-8px;width:26px;height:26px;border-radius:50%;border:0;background:var(--danger);color:#fff;font-weight:800;line-height:1}
+.proofprev small{display:block;margin-top:2px;color:var(--muted)}
 .sbxband{position:sticky;top:0;z-index:60;display:flex;gap:10px;align-items:center;justify-content:center;background:repeating-linear-gradient(135deg,#f59e0b 0 14px,#fbbf24 14px 28px);color:#1f1300;font-weight:800;font-size:.78rem;text-align:center;padding:6px 10px}
-.sbxband button{border:0;border-radius:8px;padding:6px 12px;font-weight:800;background:#1f1300;color:#fff}
+.sbxband button{border:0;border-radius:8px;padding:6px 12px;font-weight:800;background:#1f1300;color:#fff;white-space:nowrap}
 .credit{display:flex;flex-direction:column;align-items:center;gap:6px;margin:34px auto 10px;text-align:center}
 .credit small{font-size:.62rem;font-weight:700;letter-spacing:.32em;text-transform:uppercase;color:var(--muted);display:flex;align-items:center;gap:10px}
 .credit small::before,.credit small::after{content:"";width:28px;height:1px;background:linear-gradient(90deg,transparent,#22d3ee)}

@@ -32,7 +32,7 @@ code{background:var(--soft);border-radius:4px;padding:0 4px;font-size:9pt}
 
 <div class="cover">
   <h1>Shoe Cleaning — Expediente de la app</h1>
-  <p>Actualizado: 22 de noviembre de 2026 · Versión 14 (sin Operaciones, promociones, modo sin internet)</p>
+  <p>Actualizado: 28 de noviembre de 2026 · Versión 17 (express por pares, comprobantes, rol Tester, recibo PDF, fidelidad por pares)</p>
 </div>
 
 <p>Este expediente reúne lo que hay que saber de la app de Shoe Cleaning: qué servicios usa, qué datos guarda, cómo está protegida, cómo se probó y qué queda pendiente. <b>No contiene contraseñas:</b> esas se guardan aparte, en un gestor de contraseñas o en un sobre cerrado. Es un documento interno: no lo publiques (la carpeta <code>docs</code> está bloqueada en el servidor).</p>
@@ -47,7 +47,7 @@ code{background:var(--soft);border-radius:4px;padding:0 4px;font-size:9pt}
   <tr><td>App (producción)</td><td><b>https://shoecleaning.consultecapps.com</b></td></tr>
   <tr><td>Aviso de privacidad (público)</td><td>https://shoecleaning.consultecapps.com/privacidad.html</td></tr>
   <tr><td>Desarrollo</td><td>Consultecapps</td></tr>
-  <tr><td>Versión</td><td>22-nov-2026 (caché <code>shoe-cleaning-v14</code>). Historial de cambios en <code>CAMBIOS.txt</code></td></tr>
+  <tr><td>Versión</td><td>28-nov-2026 (caché <code>shoe-cleaning-v17</code>). Historial de cambios en <code>CAMBIOS.txt</code></td></tr>
 </table>
 
 <h2>2. Cómo funciona</h2>
@@ -55,6 +55,7 @@ code{background:var(--soft);border-radius:4px;padding:0 4px;font-size:9pt}
 <ul>
   <li><b>Administración:</b> todo (tablero, pedidos, clientes, gastos e inventario, análisis, usuarios, ajustes, respaldos). Entra con su <b>correo</b> y puede recuperar la contraseña por correo.</li>
   <li><b>Recepción:</b> registra pedidos con una foto por par, aplica la promoción del día y un descuento manual de hasta 15 %, pasa los pedidos a producción y a listo (pestaña Taller), cobra, entrega con foto por par, registra gastos y uso de insumos, hace el cierre de caja y ve un resumen ejecutivo sin datos del personal ni gastos. Entra con usuario y contraseña.</li>
+  <li><b>Tester:</b> practica con datos de ejemplo guardados solo en su equipo; no se conecta a la nube y las reglas le niegan toda lectura y escritura.</li>
   <li><b>Operaciones:</b> rol retirado el 22-nov-2026. Un usuario con ese rol ya no puede entrar; el administrador debe cambiarle el rol a Recepción o desactivarlo.</li>
 </ul>
 <p><b>Sin internet:</b> la app y las librerías de Firebase quedan guardadas en la tablet; pedidos, fotos, etapas y gastos se guardan en la memoria del equipo y se suben solos al volver la conexión. Cada equipo reserva bloques de 20 números de ticket para seguir numerando sin repetir. No se puede cerrar sesión con datos sin subir. Al cerrar sesión se borra la copia local (tablets compartidas).</p>
@@ -78,6 +79,7 @@ code{background:var(--soft);border-radius:4px;padding:0 4px;font-size:9pt}
   <tr><td>Fotos de los artículos: una por par al recibir y al entregar</td><td>Firestore <code>photos</code> (~40 KB c/u) y <code>thumbs</code> (miniaturas ~6 KB)</td><td>Administración y recepción</td><td>Se borran solas 60 días después de entregado el pedido</td></tr>
   <tr><td>Gastos (insumos, obligaciones, almuerzos, transporte, mantenimiento, otros)</td><td>Firestore <code>expenses</code></td><td>Administración (todo); recepción solo las últimas 48 h</td><td>Mientras se necesiten para la contabilidad</td></tr>
   <tr><td>Inventario de insumos y sus movimientos (compra, uso, conteo)</td><td>Firestore <code>supplies</code>, <code>supplyMoves</code></td><td>Administración y recepción</td><td>Los movimientos no se pueden editar ni borrar (auditoría)</td></tr>
+  <tr><td>Comprobantes de transferencia (foto ~25-70 KB)</td><td>Firestore <code>receipts</code> y copia en el equipo (IndexedDB)</td><td>Administración y recepción</td><td><b>90 días</b>; luego se borran solos (nube: el administrador, una vez al día; equipo: al abrir la app)</td></tr>
   <tr><td>Personal: nombre, usuario, rol, correo (administradores)</td><td>Firestore <code>users</code> y Firebase Authentication</td><td>Usuarios activos; solo administración los cambia</td><td>Mientras trabajen en el local</td></tr>
   <tr><td>Ingresos del personal y presencia en línea</td><td>Firestore <code>logins</code>, <code>presence</code></td><td>Solo administración</td><td>Se consultan los últimos 8 días</td></tr>
   <tr><td>Datos del responsable para el aviso de privacidad</td><td>Firestore <code>config/privacy</code></td><td>Público (es el aviso)</td><td>Mientras esté vigente</td></tr>
@@ -90,7 +92,7 @@ code{background:var(--soft);border-radius:4px;padding:0 4px;font-size:9pt}
   <tr><td>Conexión cifrada HTTPS forzada, HSTS de 1 año</td><td class="ok">Activo</td></tr>
   <tr><td>Cabeceras: Content-Security-Policy (solo scripts propios y de Google), X-Frame-Options DENY, nosniff, Referrer-Policy, Permissions-Policy (cámara solo propia; sin micrófono ni ubicación)</td><td class="ok">Activo</td></tr>
   <tr><td>Integridad (SRI) de las librerías de Firebase: si alguien las altera, el navegador no las ejecuta</td><td class="ok">Nuevo</td></tr>
-  <tr><td>Reglas de Firestore: cerradas por defecto; solo Administración y Recepción tienen acceso; tipos validados; recepción no cambia montos ni deshace entregas; descuento manual máximo 15 % y nunca mayor al subtotal; optimizadas bajo el límite de 1000 operaciones por escritura</td><td class="ok">95/95 pruebas</td></tr>
+  <tr><td>Reglas de Firestore: cerradas por defecto; solo Administración y Recepción tienen acceso; tipos validados; recepción no cambia montos ni deshace entregas; descuento manual máximo 15 % y nunca mayor al subtotal; optimizadas bajo el límite de 1000 operaciones por escritura</td><td class="ok">115/115 pruebas</td></tr>
   <tr><td>Gastos: recepción solo registra con la hora del momento y a su nombre; solo administración corrige o borra</td><td class="ok">Nuevo</td></tr>
   <tr><td>Inventario: el stock solo cambia junto con su movimiento (compra, uso o conteo), nunca queda negativo y los movimientos no se editan</td><td class="ok">Nuevo</td></tr>
   <tr><td>Fotos y miniaturas: solo imágenes JPEG/PNG/WebP, tamaño máximo, ligadas a un pedido existente</td><td class="ok">Activo</td></tr>
@@ -109,11 +111,12 @@ code{background:var(--soft);border-radius:4px;padding:0 4px;font-size:9pt}
 <table>
   <tr><th>Prueba</th><th>Resultado</th></tr>
   <tr><td>Reglas de seguridad con el emulador de Firebase (roles, pedidos, fotos, miniaturas, gastos, inventario, usuarios, aviso)</td><td class="ok">80 de 80</td></tr>
-  <tr><td>Recorrido completo en <b>Chrome 157</b>: registro con correo, usuarios, promociones, pedido con foto por par + promoción + descuento manual, respaldo ZIP, gastos, cierre, Taller, entrega y <b>modo sin internet</b> (abrir, registrar pedido con foto y gasto, sincronizar al volver)</td><td class="ok">30 de 30</td></tr>
-  <tr><td>El mismo recorrido en <b>Microsoft Edge 157</b> (incluido sin internet)</td><td class="ok">30 de 30</td></tr>
-  <tr><td>El mismo recorrido en <b>Firefox</b> (la parte sin internet solo se automatiza en Chrome y Edge)</td><td class="ok">24 de 24</td></tr>
+  <tr><td>Recorrido completo en <b>Chrome 157</b>: registro con correo, usuarios, promociones, pedido con foto por par + promoción + descuento manual, respaldo ZIP, gastos, cierre, Taller, entrega y <b>modo sin internet</b> (abrir, registrar pedido con foto y gasto, sincronizar al volver)</td><td class="ok">60 de 60</td></tr>
+  <tr><td>El mismo recorrido en <b>Microsoft Edge 157</b> (incluido sin internet)</td><td class="ok">60 de 60</td></tr>
+  <tr><td>El mismo recorrido en <b>Firefox</b> (la parte sin internet solo se automatiza en Chrome y Edge)</td><td class="ok">52 de 52</td></tr>
   <tr><td><b>Tablet Redmi</b> (Android, Chrome): mismo motor que Chrome probado; probar en la tablet real</td><td class="pend">Probar en la tablet</td></tr>
   <tr><td><b>Safari</b> (iPhone/iPad): simulado — sin compresión WebP la app usa JPEG liviano (~40 KB)</td><td class="pend">Simulado; probar en un iPhone real</td></tr>
+  <tr><td>Dos tablets registrando pedidos a la vez: 24 pedidos, números únicos y seguidos, sin saltos</td><td class="ok">Cumple</td></tr>
   <tr><td>Tamaño de fotos desde imágenes de 3000×2000 px: foto ~27-45 KB, miniatura ~6 KB</td><td class="ok">Cumple</td></tr>
   <tr><td>Consola sin errores de JavaScript en los tres navegadores</td><td class="ok">Cumple</td></tr>
 </table>

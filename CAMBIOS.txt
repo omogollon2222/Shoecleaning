@@ -5,6 +5,45 @@ Desarrollo: Consultecapps
 Cada cambio nuevo se agrega ARRIBA, con su fecha.
 
 
+28-11-2026  (version 17)
+------------------------
+- Servicio express por numero de pares: casilla "Servicio express" y un
+  selector de cuantos pares de la orden lo piden ($1 por par; por defecto
+  todos). Express = ENTREGA EL MISMO DIA: al activarlo la fecha de entrega
+  pasa a hoy y la hora a una que no haya pasado. El WhatsApp dice
+  "Servicio express: entrega el MISMO DIA (+$X)" (o "N de M pares se entregan
+  el MISMO DIA"), tambien en el aviso de produccion, la ficha y el recibo PDF.
+- Comprobante de transferencia: cuando el pago es por Transferencia aparece
+  "Comprobante" con Camara y Galeria (pago del pedido, saldo al entregar y
+  gastos). La foto se comprime (WebP, ~25-70 KB, 1000 px para que se lea) y se
+  guarda 90 dias en la nube y en el equipo; despues se borra sola (el
+  administrador la limpia en la nube una vez al dia; cada equipo limpia la
+  suya al abrir). Se ve en la ficha del pedido y del gasto, se puede agregar
+  despues, y va en el ZIP de respaldo de fotos con el N de ticket.
+- Rol "Tester" (antes "Pruebas"): practica con datos de ejemplo guardados solo
+  en su equipo, sin ver ni cambiar datos del negocio. Boton "Que probar?" con
+  guia, "Ver como Recepcion / Administrador", WhatsApp marcado [PRUEBA]. No
+  aparece en "Personal hoy". Las reglas de la base le niegan todo.
+- Recibo en PDF: al registrar un pedido (con o sin todas las fotos) y desde la
+  ficha, boton "Recibo en PDF" con el detalle, descuentos, express y las fotos
+  que tenga. Se puede entregar el recibo primero, agregar las fotos despues
+  desde el pedido y volver a generarlo con las fotos.
+- Tarjeta de fidelidad por PARES: cada 6 pares (configurable en Ajustes) la
+  siguiente lavada es gratis (se descuenta el par mas economico del pedido).
+  Reemplaza el descuento por visitas. Mensajes de WhatsApp actualizados.
+- Consecutivos de recibos (revision pedida por el cliente):
+  * Ajustes -> "Consecutivo de recibos": muestra ultimo y proximo numero y
+    avisa de contador adelantado o atrasado, numeros repetidos, numeros raros
+    (como CP1123-1351UE), numeros que no existen y pedidos por asignar.
+    Botones: "Poner el contador en ..." y "Asignar ahora los numeros pendientes".
+  * La primera vez tras abrir la app el numero se reintenta antes de dejarlo
+    "por asignar", y si falla la asignacion o faltan permisos se avisa.
+  * Prueba con dos tablets a la vez: 24 pedidos, numeros unicos y seguidos.
+- Pruebas: reglas 115/115; recorrido completo 60/60 en Chrome y Edge y 52/52
+  en Firefox; dos tablets a la vez: OK.
+- Requiere publicar las reglas en Firebase antes de usar (comprobantes, express
+  por pares, hora de entrega y consecutivo).
+
 24-11-2026  (version 16)
 ------------------------
 - Camara: cada par tiene dos botones, "Camara" (abre la camara de la tablet

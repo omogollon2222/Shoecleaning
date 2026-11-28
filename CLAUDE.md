@@ -40,6 +40,15 @@ Si se agrega un script o dominio externo, actualizar la CSP de `.htaccess` o el 
 - **Recepción:** registrar pedidos y cobrar, fotos de recepción y entrega, entregas, buscar por N°, celular o nombre.
 - **Operaciones: RETIRADO el 22-nov-2026.** Recepción y administración reciben, pasan a producción y marcan listo (pestaña **Taller**). Un perfil con rol `operaciones` no tiene acceso (reglas: `active()` exige rol admin o recepcion; la app lo saca con un aviso).
 
+## v17 (28-nov-2026)
+- **Express por pares:** `draft.express` + `draft.expressN` (por defecto todos); `EXPRESS_FEE = 1` por par; campos `expressFee`, `expressPairs`. Express = entrega el mismo día (`expressLine`; al activarlo `draft.due = hoy`).
+- **Comprobantes de transferencia:** colección `receipts` {id, ref (pedido o gasto), kind abono|saldo|gasto, num, data, at, by}; copia local en IndexedDB `sc_receipts` (sandbox: `sbx_sc_receipts`); `RECEIPT_DAYS = 90`; `purgeOldReceipts()` (admin, diario, nube) y `rPurgeLocal()` (cada equipo, al abrir). Orden: campo `proofs` (contador); gasto: campo `proof` (id). `compressReceipt` (1000 px, ≤70 KB).
+- **Rol Tester:** clave `pruebas`, etiqueta "Tester"; oculto en "Personal hoy".
+- **Recibo PDF:** `reciboPDF(o)` (MiniPDF con imágenes JPEG/DCT) + `shareRecibo`; fotos con `loadPhotosFull`.
+- **Fidelidad por pares:** `settings.loyaltyPairs` (6); `loyalty()` suma pares; la lavada gratis descuenta el par más barato (`freeVal`). `loyaltyVisits`/`loyaltyPct` ya no se usan.
+- **Consecutivos:** `numReport()` / `numPanelHTML()` (Ajustes), reintento en `takeNumber`, `assignPending(force)` avisa errores. Prueba de dos tablets: `pruebas/e2e/consec.mjs`.
+- e2e: 60 pasos (`pruebas/e2e/e2e.mjs`), reglas 115.
+
 ## v16 (24-nov-2026)
 - **Número de recibo:** consecutivo de uno en uno desde `config/settings.nextNumber` por transacción (`nextNumberTx`); NO hay bloques de 20 (eran la causa de los saltos y de los "CP…"). Sin internet el pedido se guarda con `num = <prefijo>PEND-XXXX` (`isPend`, se muestra "por asignar") y `assignPending()` le pone el consecutivo en orden al volver la conexión (regla: recepción puede cambiar solo `num` si el contador de settings avanza en la misma operación). `saveSettings()` ya no escribe `nextNumber` salvo que el admin lo cambie (`saveSettings(true)`). Admin: botón "Corregir N°" (`fixNumber`).
 - **Cámara/galería:** dos inputs por par; el de cámara lleva `capture="environment"`. Borrador del pedido en `sessionStorage` (`keepDraft`/`restoreDraft`) por si la tablet mata la pestaña al abrir la cámara.

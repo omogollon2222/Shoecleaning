@@ -27,7 +27,7 @@ const DEFAULT_SERVICES = [
 const DEFAULTS = {
   business:"Shoe Cleaning", phone:"0980035702", hours:"Lunes a Sábado, 9am – 18h",
   cc:"593", prefix:"B", nextNumber:574,
-  loyaltyVisits:10, loyaltyMonths:6, loyaltyPct:30, inactiveDays:45, deliveryDays:3, notifyAll:true, reportPhone:"", photoDays:60,
+  loyaltyVisits:10, loyaltyPairs:6, loyaltyMonths:6, loyaltyPct:30, inactiveDays:45, deliveryDays:3, notifyAll:true, reportPhone:"", photoDays:60,
   services:DEFAULT_SERVICES
 };
 const ST = {
@@ -109,7 +109,7 @@ function normSettings(s){
   const out = Object.assign(d, {
     business: STR(x.business, 80) || d.business, phone: STR(x.phone, 30), hours: STR(x.hours, 120), cc: digits(x.cc).slice(0,4) || "593",
     prefix: STR(x.prefix, 6).replace(/[^A-Za-z0-9-]/g,""), nextNumber: INT(x.nextNumber, 1, 1e8, d.nextNumber),
-    loyaltyVisits: INT(x.loyaltyVisits, 1, 100, d.loyaltyVisits), loyaltyMonths: INT(x.loyaltyMonths, 1, 60, d.loyaltyMonths),
+    loyaltyVisits: INT(x.loyaltyVisits, 1, 100, d.loyaltyVisits), loyaltyPairs: INT(x.loyaltyPairs, 1, 100, d.loyaltyPairs), loyaltyMonths: INT(x.loyaltyMonths, 1, 60, d.loyaltyMonths),
     loyaltyPct: Math.min(100, NUM(x.loyaltyPct ?? d.loyaltyPct)), inactiveDays: INT(x.inactiveDays, 1, 3650, d.inactiveDays),
     deliveryDays: INT(x.deliveryDays, 0, 60, d.deliveryDays), notifyAll: x.notifyAll !== false, reportPhone: STR(x.reportPhone, 30),
     photoDays: INT(x.photoDays, 7, 365, d.photoDays), numEpoch: INT(x.numEpoch, 0, 1e6, 0)
@@ -213,21 +213,22 @@ function toast(msg){
 }
 
 /* ---------- Fidelización ---------- */
+const pairsOf = o => (o.items||[]).reduce((t,i) => t + (i.qty||0), 0);
+// Tarjeta de fidelidad: cada N pares (6 por defecto) dentro de los últimos meses, la siguiente lavada es gratis
 function loyalty(phone, excludeId){
-  const key = phoneKey(phone);
-  if(!key) return {visits:0, eligible:false, need:settings.loyaltyVisits};
-  const now = Date.now();
-  const winStart = now - settings.loyaltyMonths*30.44*DAY;
+  const need0 = settings.loyaltyPairs, key = phoneKey(phone);
+  if(!key) return {visits:0, pairs:0, eligible:false, need:need0};
+  const winStart = Date.now() - settings.loyaltyMonths*30.44*DAY;
   const mine = orders.filter(o => o.phoneKey===key && o.id!==excludeId);
   const lastRedeem = mine.filter(o=>o.loyaltyRedeemed).reduce((m,o)=>Math.max(m,o.createdAt),0);
   const from = Math.max(winStart, lastRedeem ? lastRedeem+1 : 0);
-  const visits = mine.filter(o => o.createdAt>=from && !o.loyaltyRedeemed).length;
-  return {visits, eligible: visits >= settings.loyaltyVisits, need: Math.max(0, settings.loyaltyVisits - visits)};
+  const pairs = mine.filter(o => o.createdAt>=from && !o.loyaltyRedeemed).reduce((t,o) => t + pairsOf(o), 0);
+  return {visits:pairs, pairs, eligible: pairs >= need0, need: Math.max(0, need0 - pairs)};
 }
 function punchHTML(v){
-  const n = settings.loyaltyVisits; let h = '<div class="punch" aria-label="'+Math.min(v,n)+' de '+n+' visitas">';
+  const n = settings.loyaltyPairs; let h = '<div class="punch" aria-label="'+Math.min(v,n)+' de '+n+' pares">';
   for(let i=0;i<n;i++) h += '<i class="'+(i<v?"f":"")+'"></i>';
-  h += '<i class="gift '+(v>=n?"f":"")+'" title="Visita con descuento"></i></div>';
+  h += '<i class="gift '+(v>=n?"f":"")+'" title="Lavada gratis"></i></div>';
   return h;
 }
 
@@ -246,17 +247,24 @@ function clients(){
 }
 
 /* ---------- Mensajes WhatsApp ---------- */
+// Servicio express = entrega el MISMO DÍA
+function expressLine(o){
+  if(!o.expressFee) return "";
+  const tot = pairsOf(o), n = o.expressPairs || tot;
+  return n >= tot ? `\n⚡ Servicio express: entrega el MISMO DÍA (+${money(o.expressFee)})` : `\n⚡ Servicio express: ${n} de ${tot} pares se entregan el MISMO DÍA (+${money(o.expressFee)})`;
+}
 function msgReceipt(o){
   const l = loyalty(o.phone);
   let m = `Hola ${o.name} 👋\nRecibimos tus artículos en ${settings.business}.\n\n🧾 Pedido N° ${numTxt(o)}\n👟 ${itemsText(o)}\n💵 Total: ${money(o.total)}`;
-  if(o.expressFee) m += `\n⚡ Servicio express${o.expressPairs?` (${o.expressPairs} ${o.expressPairs===1?"par":"pares"})`:""}: +${money(o.expressFee)}`;
+  m += expressLine(o);
+  if((o.photos||{}).recepcion) m += `\n📷 Fotos de recepción registradas: ${o.photos.recepcion} de ${pairsOf(o)}`;
   if(o.promoDisc) m += `\n🏷️ Promoción ${o.promoName}: -${money(o.promoDisc)}`;
   if(o.manualDisc) m += `\n🏷️ Descuento ${o.manualPct}%: -${money(o.manualDisc)}`;
-  if(o.loyaltyRedeemed && o.discount) m += `\n🎁 Descuento fidelidad: -${money(o.discount)}`;
+  if(o.loyaltyRedeemed && o.discount) m += `\n🎁 Lavada gratis (fidelidad): -${money(o.discount)}`;
   m += `\n✅ Abono: ${money(o.paidFull?o.total:o.abono)}\n📌 Saldo: ${money(saldo(o))}\n📅 Entrega: ${dueTxt(o)}\n\n`;
-  m += o.loyaltyRedeemed ? `🎁 ¡Gracias por ser cliente frecuente! Tu tarjeta de fidelidad empieza de nuevo.` :
-       l.eligible ? `🎁 ¡Tu próxima visita tiene ${settings.loyaltyPct}% de descuento!` :
-       `⭐ Tarjeta de fidelidad: ${l.visits}/${settings.loyaltyVisits} visitas. Con ${settings.loyaltyVisits} visitas en ${settings.loyaltyMonths} meses, la siguiente tiene ${settings.loyaltyPct}% de descuento.`;
+  m += o.loyaltyRedeemed ? `🎁 ¡Esta lavada va por nuestra cuenta! Tu tarjeta de fidelidad empieza de nuevo.` :
+       l.eligible ? `🎁 ¡Tu próxima lavada es GRATIS!` :
+       `⭐ Tarjeta de fidelidad: ${l.pairs}/${settings.loyaltyPairs} pares. Cada ${settings.loyaltyPairs} pares, la siguiente lavada es gratis.`;
   m += `\n\n${settings.hours}`;
   return m;
 }
@@ -265,7 +273,7 @@ function stagesText(o){
   return FLOW.slice(0,3).map((k,i)=>(i<idx?"✅":i===idx?"👉":"⬜")+" "+ST[k].l.replace(" para entregar","")).join("\n");
 }
 function msgStatus(o){
-  return `Hola ${o.name} 👋\nActualización de tu pedido N° ${numTxt(o)} en ${settings.business}:\n\n${ST[o.status].ic} Ahora está en: *${ST[o.status].l}*\n\n${stagesText(o)}\n\n📅 Entrega estimada: ${dueTxt(o)}\nTe avisaremos cuando esté listo.`;
+  return `Hola ${o.name} 👋\nActualización de tu pedido N° ${numTxt(o)} en ${settings.business}:\n\n${ST[o.status].ic} Ahora está en: *${ST[o.status].l}*\n\n${stagesText(o)}\n\n📅 Entrega estimada: ${dueTxt(o)}${expressLine(o)}\nTe avisaremos cuando esté listo.`;
 }
 function msgFor(o){ return o.status==="listo" ? msgReady(o) : PROC.includes(o.status) ? msgStatus(o) : msgReceipt(o); }
 function msgReady(o){
@@ -273,11 +281,11 @@ function msgReady(o){
 }
 function msgThanks(o){
   const l = loyalty(o.phone);
-  return `¡Gracias por tu visita, ${o.name}! 🙌\nEntregamos tu pedido N° ${numTxt(o)}.\n\n⭐ Llevas ${l.visits}/${settings.loyaltyVisits} visitas en tu tarjeta de fidelidad.${l.eligible?` ¡Tu próxima visita tiene ${settings.loyaltyPct}% de descuento! 🎁`:` Te faltan ${l.need} para tu descuento de ${settings.loyaltyPct}%.`}`;
+  return `¡Gracias por tu visita, ${o.name}! 🙌\nEntregamos tu pedido N° ${numTxt(o)}.\n\n⭐ Llevas ${l.pairs}/${settings.loyaltyPairs} pares en tu tarjeta de fidelidad.${l.eligible?` ¡Tu próxima lavada es GRATIS! 🎁`:` Te ${l.need===1?"falta":"faltan"} ${l.need} par${l.need===1?"":"es"} para una lavada gratis.`}`;
 }
 function msgMiss(c){
   const l = loyalty(c.phone);
-  return `Hola ${c.name} 👋 Te extrañamos en ${settings.business}.\n¿Tus zapatos necesitan una limpieza? Lavado, secado y esterilización listos en pocos días.\n\n⭐ Tienes ${l.visits}/${settings.loyaltyVisits} visitas en tu tarjeta.${l.eligible?` ¡Tu próxima visita tiene ${settings.loyaltyPct}% de descuento! 🎁`:""}\n\n${settings.hours}`;
+  return `Hola ${c.name} 👋 Te extrañamos en ${settings.business}.\n¿Tus zapatos necesitan una limpieza? Lavado, secado y esterilización listos en pocos días.\n\n⭐ Tienes ${l.pairs}/${settings.loyaltyPairs} pares en tu tarjeta.${l.eligible?` ¡Tu próxima lavada es GRATIS! 🎁`:""}\n\n${settings.hours}`;
 }
 
 /* ---------- Avisos por WhatsApp en cada etapa ---------- */
@@ -805,7 +813,7 @@ function ticketHTML(o){
   return `<article class="ticket s-${o.status} ${dueCls(o)}">
     <div class="body" data-open="${esc(o.id)}" role="button" tabindex="0" aria-label="Ver pedido ${esc(o.num)}">
       <div class="head"><span class="headl"><span class="num">N° ${esc(numTxt(o))}</span>${flagHTML(o)}</span><span class="status">${st.ic} ${st.l}</span></div>
-      <div class="name">${esc(o.name)}${o.expressFee?'<span class="loyal-tag express">⚡ Express'+(o.expressPairs?' ×'+esc(o.expressPairs):'')+'</span>':""}${o.loyaltyRedeemed?'<span class="loyal-tag">Fidelidad -'+esc(o.discountPct||0)+'%</span>':""}${o.promoName?'<span class="loyal-tag">'+esc(o.promoName)+'</span>':""}${o.manualDisc?'<span class="loyal-tag">-'+esc(o.manualPct)+'%</span>':""}</div>
+      <div class="name">${esc(o.name)}${o.expressFee?'<span class="loyal-tag express">⚡ Express'+(o.expressPairs?' ×'+esc(o.expressPairs):'')+'</span>':""}${o.loyaltyRedeemed?'<span class="loyal-tag">🎁 Lavada gratis</span>':""}${o.promoName?'<span class="loyal-tag">'+esc(o.promoName)+'</span>':""}${o.manualDisc?'<span class="loyal-tag">-'+esc(o.manualPct)+'%</span>':""}</div>
       <div class="items">${esc(itemsText(o))}</div>
       <div class="meta">
         <span>${o.status==="entregado"?"Entregado "+fmtDate(o.deliveredAt||o.createdAt):'Entrega: <span class="'+(late?"late":"")+'">'+dueTxt(o)+(late?" · atrasado":"")+"</span>"}</span>
@@ -875,14 +883,16 @@ function calc(){
   const pc = promoCalc(promo, items, draft.promoUnits);
   const manualPct = !apply && draft.manualOn ? Math.min(MANUAL_MAX, Math.max(0, r2(parseNum(draft.manualPct)))) : 0;
   const manualDisc = r2((subtotal - pc.disc) * manualPct/100);
-  const loyalDisc = apply ? r2(subtotal*settings.loyaltyPct/100) : 0;
+  const unit = []; items.forEach(i => { for(let k = 0; k < i.qty && unit.length < 300; k++) unit.push(i.price); });
+  const fv = Math.min(...unit.filter(p => p > 0), Infinity), freeVal = isFinite(fv) ? r2(fv) : 0; // la lavada gratis es el par más económico
+  const loyalDisc = apply ? freeVal : 0;
   const discount = r2(pc.disc + manualDisc + loyalDisc);
   const pairsTotal = items.reduce((t,i) => t + i.qty, 0);
   const expressN = draft.express && pairsTotal ? Math.min(pairsTotal, Math.max(1, Math.round(draft.expressN || pairsTotal))) : 0; // por defecto, todos los pares
   const express = r2(expressN * EXPRESS_FEE); // se suma después de los descuentos
   const total = r2(subtotal-discount+express);
   const abono = draft.abonoMode==="total" ? total : draft.abonoMode==="nada" ? 0 : r2(Math.min(total, Math.max(0, parseNum(draft.abono))));
-  return {items, subtotal, discount, total, abono, saldo: Math.max(0, r2(total-abono)), l, apply, promo, pc, manualPct, manualDisc, loyalDisc, express, expressN, pairsTotal};
+  return {items, subtotal, discount, total, abono, saldo: Math.max(0, r2(total-abono)), l, apply, promo, pc, manualPct, manualDisc, loyalDisc, freeVal, express, expressN, pairsTotal};
 }
 function discHTML(c){
   const today = promosToday(), x = c.promo;
@@ -909,7 +919,7 @@ function bindDisc(){
 function expressHTML(c){
   if(!draft.express) return "";
   if(!c.pairsTotal) return `<p class="small muted" style="margin:8px 0 0">Agrega artículos para elegir cuántos pares son express.</p>`;
-  return `<div class="expn"><span>Pares con express</span><div class="step"><button type="button" data-expdec aria-label="Menos pares express">−</button><span id="expn">${c.expressN}</span><button type="button" data-expinc aria-label="Más pares express">+</button></div><small>de ${c.pairsTotal} · +${money(c.express)}</small></div>`;
+  return `<div class="expn"><span>Pares con express <small style="display:block">⚡ entrega el mismo día</small></span><div class="step"><button type="button" data-expdec aria-label="Menos pares express">−</button><span id="expn">${c.expressN}</span><button type="button" data-expinc aria-label="Más pares express">+</button></div><small>de ${c.pairsTotal} · +${money(c.express)}</small></div>`;
 }
 function bindExpress(){
   const step = d => { const c = calc(); if(!c.pairsTotal) return; draft.expressN = Math.min(c.pairsTotal, Math.max(1, c.expressN + d)); refreshNew(); };
@@ -964,7 +974,7 @@ function totalsHTML(c){
     <div><span>Subtotal</span><span>${money(c.subtotal)}</span></div>
     ${c.pc && c.pc.disc?`<div style="color:var(--ready)"><span>Promoción: ${esc(c.promo.name)}</span><span>−${money(c.pc.disc)}</span></div>`:""}
     ${c.manualDisc?`<div style="color:var(--ready)"><span>Descuento manual ${String(c.manualPct).replace(".",",")}%</span><span>−${money(c.manualDisc)}</span></div>`:""}
-    ${c.loyalDisc?`<div style="color:var(--ready)"><span>Descuento fidelidad ${settings.loyaltyPct}%</span><span>−${money(c.loyalDisc)}</span></div>`:""}
+    ${c.loyalDisc?`<div style="color:var(--ready)"><span>🎁 Lavada gratis (fidelidad)</span><span>−${money(c.loyalDisc)}</span></div>`:""}
     ${c.express?`<div><span>⚡ Servicio express · ${c.expressN} ${c.expressN===1?"par":"pares"}</span><span>+${money(c.express)}</span></div>`:""}
     <div class="big"><span>Total</span><span>${money(c.total)}</span></div>
     <div><span>Abono</span><span>${money(c.abono)}</span></div>
@@ -973,10 +983,10 @@ function totalsHTML(c){
 }
 function rewardHTML(c){
   if(!phoneKey(draft.phone) || digits(draft.phone).length<7) return "";
-  const l = c.l;
-  if(l.eligible) return `<div class="reward"><h3>🎁 Visita con premio</h3>Este cliente tiene ${l.visits} visitas en los últimos ${settings.loyaltyMonths} meses. Le toca ${settings.loyaltyPct}% de descuento.
-    <label><input type="checkbox" id="f_reward" ${draft.useReward?"checked":""}> Aplicar descuento</label></div>`;
-  return `<div class="panel pad"><div class="small"><b>Tarjeta de fidelidad:</b> ${l.visits} de ${settings.loyaltyVisits} visitas. ${!orders.some(o=>o.phoneKey===phoneKey(draft.phone))?"Cliente nuevo.":`Le faltan ${l.need} (contando esta visita: ${l.visits+1}).`}</div>${punchHTML(l.visits)}</div>`;
+  const l = c.l, mine = c.pairsTotal;
+  if(l.eligible) return `<div class="reward"><h3>🎁 Lavada gratis</h3>Este cliente lleva ${l.pairs} pares en los últimos ${settings.loyaltyMonths} meses: le toca <b>una lavada gratis</b> (se descuenta el par más económico${c.freeVal?": "+money(c.freeVal):""}).
+    <label><input type="checkbox" id="f_reward" ${draft.useReward?"checked":""}> Aplicar lavada gratis</label></div>`;
+  return `<div class="panel pad"><div class="small"><b>Tarjeta de fidelidad:</b> ${l.pairs} de ${settings.loyaltyPairs} pares. ${!orders.some(o=>o.phoneKey===phoneKey(draft.phone))?"Cliente nuevo. ":""}${mine?`Con este pedido llegaría a ${l.pairs+mine}. `:""}Cada ${settings.loyaltyPairs} pares, la siguiente lavada es gratis.</div>${punchHTML(l.pairs)}</div>`;
 }
 function refreshNew(){
   const c = calc();
@@ -1015,6 +1025,7 @@ async function submitNew(){
   if(c.total<=0){ toast("Revisa los precios: el total es $0.00"); return; }
   if(!DATE(draft.due) || !TIME(draft.dueTime)){ toast("Pon la fecha y la hora estimada de entrega"); $(!DATE(draft.due) ? "#f_due" : "#f_time").focus(); return; }
   if(draft.due < todayStr() || (draft.due===todayStr() && draft.dueTime <= nowHM())){ toast("La entrega estimada ya pasó: revisa la fecha y la hora"); $("#f_time").focus(); return; }
+  if(c.express && c.expressN >= c.pairsTotal && draft.due !== todayStr() && !confirm("El servicio express es entrega el mismo día, pero la fecha de entrega es otra.\n\n¿Registrar el pedido así?")) return;
   if(!draft.avisoOk){ toast("Marca que informaste al cliente sobre el uso de sus datos"); $("#f_aviso").focus(); return; }
   if(c.promo && c.promo.req && !draft.promoReq){ toast("Confirma el requisito de la promoción: " + c.promo.req); const rq = $("#d_req"); if(rq) rq.focus(); return; }
   if(c.promo && !c.pc.disc){ toast("La promoción no aplica a estos artículos. Revisa los pares que aplican o quítala."); return; }
@@ -1027,10 +1038,10 @@ async function submitNew(){
   if(miss && !confirm(`Falta${miss===1?"":"n"} ${miss} foto${miss===1?"":"s"} de recepción (una por par o artículo). Las fotos protegen al negocio ante reclamos.\n\n¿Registrar el pedido igual?`)) return;
   const proofData = proofInVisible() ? pendingProof.in : null;
   const o = {id:uid(), num:"", name:draft.name.trim(), phone:draft.phone.trim(), phoneKey:phoneKey(draft.phone),
-    items:c.items, subtotal:c.subtotal, discount:c.discount, discountPct:c.apply?settings.loyaltyPct:0, total:c.total,
+    items:c.items, subtotal:c.subtotal, discount:c.discount, discountPct:0, total:c.total,
     ...(c.pc.disc ? {promoName:c.promo.name, promoDisc:c.pc.disc} : {}), ...(c.manualDisc ? {manualPct:c.manualPct, manualDisc:c.manualDisc} : {}),
     abono:c.abono, paidFull:c.saldo<=0, method:draft.method, notes:draft.notes.trim(),
-    status:"recibido", createdAt:Date.now(), dueDate:draft.due, dueTime:draft.dueTime, ...(c.express ? {expressFee:c.express, expressPairs:c.expressN} : {}), ...(proofData ? {proofs:1} : {}), loyaltyRedeemed:c.apply, createdBy:me?me.u:"", photos:{recepcion:phs.length, entrega:0}, avisoOk:true, promoOk:!!draft.promoOk};
+    status:"recibido", createdAt:Date.now(), dueDate:draft.due, dueTime:draft.dueTime, ...(c.express ? {expressFee:c.express, expressPairs:c.expressN} : {}), ...(proofData ? {proofs:1} : {}), loyaltyRedeemed:c.apply && c.loyalDisc>0, createdBy:me?me.u:"", photos:{recepcion:phs.length, entrega:0}, avisoOk:true, promoOk:!!draft.promoOk};
   saving = true; const sb = $("#save"); if(sb){ sb.disabled = true; sb.textContent = "Guardando…"; }
   try{ o.num = await takeNumber(); await putOrder(o); if(!cloud) await saveSettings(); }
   catch(err){ saving = false; if(sb){ sb.disabled = false; sb.textContent = "Registrar pedido"; } toast("No se pudo registrar. Revisa tu conexión."); return; }
@@ -1042,11 +1053,16 @@ async function submitNew(){
   openSheet(`<h2>Pedido registrado</h2>
     <p><span class="num">N° ${esc(numTxt(o))}</span> · ${esc(o.name)} · ${money(o.total)}</p>
     ${isPend(o)?`<p class="small" style="color:var(--danger)"><b>Sin internet.</b> El número se asigna solo al volver la conexión. Envía el comprobante después, desde la ficha del pedido.</p>`:""}
-    ${o.loyaltyRedeemed?`<p style="color:var(--ready);font-weight:600">Se aplicó el descuento de fidelidad. La tarjeta del cliente empieza de nuevo.</p>`:`<p class="muted small">Visita ${loyalty(o.phone,o.id).visits+1} de ${settings.loyaltyVisits} en su tarjeta de fidelidad.</p>`}
+    ${o.loyaltyRedeemed?`<p style="color:var(--ready);font-weight:600">Se aplicó la lavada gratis. La tarjeta del cliente empieza de nuevo.</p>`:`<p class="muted small">Lleva ${loyalty(o.phone).pairs} de ${settings.loyaltyPairs} pares para su lavada gratis.</p>`}
     <div class="stack">
       ${isPend(o)?"":`<a class="btn wa block" href="${esc(waLink(o.phone,msgReceipt(o)))}" target="_blank" rel="noopener" data-close>${svgWA} Enviar comprobante por WhatsApp</a>`}
+      <button class="btn ghost block" id="rcPdf2">🧾 Recibo en PDF</button>
+      ${miss ? `<button class="btn ghost block" id="addPh2">📷 Agregar ahora las ${miss} foto${miss===1?"":"s"} que faltan</button>` : ""}
       <button class="btn ghost block" data-close>Listo</button>
-    </div>`);
+    </div>
+    ${miss ? `<p class="small muted" style="margin:10px 0 0">Faltan ${miss} foto${miss===1?"":"s"}. Puedes entregar este recibo ahora, <b>agregar las fotos después</b> desde el pedido y volver a generar el recibo con las fotos.</p>` : ""}`);
+  $("#rcPdf2").onclick = () => shareRecibo(orders.find(x => x.id===o.id) || o);
+  if($("#addPh2")) $("#addPh2").onclick = () => { closeSheet(); orderSheet(o.id); };
 }
 
 /* ---------- Avanzar estado ---------- */
@@ -1124,24 +1140,26 @@ function orderSheet(id){
     <div class="panel pad" style="margin-top:14px"><div class="totals">${lines}
       ${o.promoDisc?`<div style="color:var(--ready)"><span>Promoción: ${esc(o.promoName)}</span><span>−${money(o.promoDisc)}</span></div>`:""}
       ${o.manualDisc?`<div style="color:var(--ready)"><span>Descuento manual ${esc(o.manualPct)}%</span><span>−${money(o.manualDisc)}</span></div>`:""}
-      ${o.loyaltyRedeemed && o.discount?`<div style="color:var(--ready)"><span>Descuento fidelidad</span><span>−${money(o.discount)}</span></div>`:""}
+      ${o.loyaltyRedeemed && o.discount?`<div style="color:var(--ready)"><span>🎁 Lavada gratis (fidelidad)</span><span>−${money(o.discount)}</span></div>`:""}
       ${o.expressFee?`<div><span>⚡ Servicio express${o.expressPairs?` · ${esc(o.expressPairs)} ${o.expressPairs===1?"par":"pares"}`:""}</span><span>+${money(o.expressFee)}</span></div>`:""}
       <div class="big"><span>Total</span><span>${money(o.total)}</span></div>
       <div><span>Saldo</span><span>${money(saldo(o))}</span></div></div></div>
     ${o.notes?`<p><b>Notas:</b> ${esc(o.notes)}</p>`:""}
     <p class="small">Entrega: ${dueTxt(o)} · Pago: ${esc(o.method||"—")}</p>
-    <div class="small"><b>Fidelidad:</b> ${l.visits}/${settings.loyaltyVisits} visitas</div>${punchHTML(l.visits)}
+    <div class="small"><b>Fidelidad:</b> ${l.pairs}/${settings.loyaltyPairs} pares</div>${punchHTML(l.visits)}
     <span class="lbl" style="margin-top:16px">Fotos · una por par o artículo (toca para ampliar)</span>
     <div id="phbox" class="small muted">${photoCount(o)?"Cargando fotos…":"Sin fotos."}</div>
     <div id="prbox"></div>
     <span class="lbl" style="margin-top:16px">Estado</span>
     ${o.status==="entregado" && !isAdmin() ? `<p class="small muted" style="margin:0">Entregado. Solo el administrador puede deshacer una entrega.</p>` : `<div class="stwrap" role="group" id="stSeg">${FLOW.map(k=>`<button type="button" data-st="${k}" aria-pressed="${o.status===k}">${ST[k].ic} ${ST[k].l.replace(" para entregar","")}</button>`).join("")}</div>`}
     <div class="stack">
+      <button class="btn ghost block" id="rcPdf">🧾 Recibo en PDF (con las fotos que tenga)</button>
       <a class="btn wa block" href="${esc(waLink(o.phone,msgFor(o)))}" target="_blank" rel="noopener">${svgWA} ${o.status==="listo"?"Avisar que está listo":PROC.includes(o.status)?"Enviar estado al cliente":"Enviar comprobante"}</a>
       ${isAdmin()?`<button class="btn danger block" id="del">Eliminar pedido</button>`:""}
       <button class="btn ghost block" data-close>Cerrar</button>
     </div>`);
   renderPhotoPanel(o); renderProofs(o);
+  if($("#rcPdf")) $("#rcPdf").onclick = () => shareRecibo(orders.find(x => x.id===o.id) || o);
   if($("#fixNum")) $("#fixNum").onclick = () => fixNumber(o);
   if($("#stSeg")) $("#stSeg").querySelectorAll("[data-st]").forEach(b => b.onclick = async () => {
     if(busy.has(o.id)) return; busy.add(o.id); setTimeout(()=>busy.delete(o.id), 350);
@@ -1189,7 +1207,7 @@ function clientSheet(key){
   const hist = c.orders.slice().sort((a,b)=>b.createdAt-a.createdAt).map(o=>`<div class="hist"><span><span class="num">${esc(numTxt(o))}</span> ${fmtDate(o.createdAt,{day:"numeric",month:"short",year:"2-digit"})}<br><span class="muted small">${esc(itemsText(o))}</span></span><b>${money(o.total)}</b></div>`).join("");
   openSheet(`<h2>${esc(c.name)}</h2><p class="muted" style="margin:0">${esc(c.phone)} · cliente desde ${fmtDate(c.first,{month:"short",year:"numeric"})}</p>
     <div class="kpis" style="margin-top:14px"><div class="kpi"><span>Visitas</span><b>${c.visits}</b></div><div class="kpi"><span>Gastado</span><b>${money(c.spent)}</b></div><div class="kpi"><span>Ticket prom.</span><b>${money(c.spent/c.visits)}</b></div></div>
-    <div class="panel pad"><b>Tarjeta de fidelidad</b><div class="small muted">${l.visits}/${settings.loyaltyVisits} visitas en ${settings.loyaltyMonths} meses${l.eligible?" — ¡próxima visita con "+settings.loyaltyPct+"% de descuento!":""}</div>${punchHTML(l.visits)}</div>
+    <div class="panel pad"><b>Tarjeta de fidelidad</b><div class="small muted">${l.pairs}/${settings.loyaltyPairs} pares en ${settings.loyaltyMonths} meses${l.eligible?" — ¡su próxima lavada es gratis!":""}</div>${punchHTML(l.visits)}</div>
     <div class="stack" style="margin-top:0"><button class="btn block" id="cNew">Nuevo pedido para ${esc(c.name.split(" ")[0])}</button>
     ${c.promoOk?`<a class="btn wa block" href="${esc(waLink(c.phone,msgMiss(c)))}" target="_blank" rel="noopener">${svgWA} Escribir por WhatsApp</a>`:`<p class="small muted" style="margin:0">Este cliente no aceptó promociones. Solo se le escribe por sus pedidos.</p>`}</div>
     <h3 class="sec">Historial</h3>${hist}
@@ -1313,11 +1331,10 @@ function viewSettings(){
   <div class="panel">${settings.services.map((s,i)=>`<div class="svc" style="grid-template-columns:1fr 90px"><input class="input" style="min-height:40px;padding:8px 10px" data-sl="${i}" value="${esc(s.label)}" aria-label="Nombre del servicio"><input class="price" type="text" inputmode="decimal" data-sp="${i}" value="${fmt2(s.price)}" aria-label="Precio de ${esc(s.label)}"></div>`).join("")}</div>
   <div class="lbl">Fidelización</div>
   <div class="panel pad">
-    <div class="two"><div class="field"><label for="s_lv">Visitas para el premio</label><input class="input" id="s_lv" inputmode="numeric" value="${settings.loyaltyVisits}"></div>
+    <div class="two"><div class="field"><label for="s_lv">Pares para una lavada gratis</label><input class="input" id="s_lv" inputmode="numeric" value="${settings.loyaltyPairs}"></div>
     <div class="field"><label for="s_lm">En cuántos meses</label><input class="input" id="s_lm" inputmode="numeric" value="${settings.loyaltyMonths}"></div></div>
-    <div class="two"><div class="field"><label for="s_lp">Descuento en la visita siguiente (%)</label><input class="input" id="s_lp" inputmode="decimal" value="${settings.loyaltyPct}"></div>
-    <div class="field"><label for="s_id">Cliente inactivo después de (días)</label><input class="input" id="s_id" inputmode="numeric" value="${settings.inactiveDays}"></div></div>
-    <p class="small muted" style="margin:0">Con ${settings.loyaltyVisits} visitas en ${settings.loyaltyMonths} meses, la visita ${settings.loyaltyVisits+1} tiene ${settings.loyaltyPct}% de descuento.</p>
+    <div class="two"><div class="field"><label for="s_id">Cliente inactivo después de (días)</label><input class="input" id="s_id" inputmode="numeric" value="${settings.inactiveDays}"></div></div>
+    <p class="small muted" style="margin:0">Con ${settings.loyaltyPairs} pares en ${settings.loyaltyMonths} meses, la siguiente lavada es gratis (se descuenta el par más económico).</p>
   </div>
   <div class="lbl">Negocio</div>
   <div class="panel pad">
@@ -1342,6 +1359,7 @@ function viewSettings(){
     <div class="field"><label for="p_an">Guardar nombre y celular del cliente después de su última visita</label><select class="input" id="p_an">${[1,2,3,4,5].map(n=>`<option value="${n}" ${privacy.anios===n?"selected":""}>${n} ${n===1?"año":"años"}${n===2?" (recomendado)":""}</option>`).join("")}</select></div>
   </div>
   <button class="btn block" id="saveSet" style="margin-bottom:12px">Guardar ajustes</button>
+  ${numPanelHTML()}
   <div class="lbl">Promociones</div>
   <div class="panel pad">
     ${(settings.promos||[]).length ? settings.promos.map(x => `<div class="hist" style="align-items:center"><span><b>${esc(x.name)}</b>${x.active?"":' <span class="small muted">(pausada)</span>'}<br><span class="small muted">${esc(promoDesc(x))}</span></span><button class="btn ghost" style="min-height:38px;padding:6px 10px" data-pedit="${esc(x.id)}">Editar</button></div>`).join("") : `<p class="small muted" style="margin:0">Aún no hay promociones.</p>`}
@@ -1368,9 +1386,8 @@ async function saveSettingsForm(){
   const n = (id,def) => { const raw = String($(id).value||"").trim(); return raw==="" ? def : parseNum(raw); };
   document.querySelectorAll("[data-sl]").forEach(el => settings.services[+el.dataset.sl].label = el.value.trim() || settings.services[+el.dataset.sl].label);
   document.querySelectorAll("[data-sp]").forEach(el => settings.services[+el.dataset.sp].price = r2(Math.max(0, n("[data-sp='"+el.dataset.sp+"']",0))));
-  settings.loyaltyVisits = Math.max(1, Math.round(n("#s_lv",10)));
+  settings.loyaltyPairs = Math.max(1, Math.round(n("#s_lv",6)));
   settings.loyaltyMonths = Math.max(1, Math.round(n("#s_lm",6)));
-  settings.loyaltyPct = Math.min(100, Math.max(0, n("#s_lp",30)));
   settings.inactiveDays = Math.max(1, Math.round(n("#s_id",45)));
   settings.business = $("#s_bn").value.trim() || "Shoe Cleaning";
   settings.hours = $("#s_hr").value.trim();
@@ -1479,7 +1496,13 @@ function bind(){
     $("#f_name").oninput = e => { draft.name = e.target.value; showSuggest(); };
     $("#f_due").onchange = e => draft.due = e.target.value;
     $("#f_time").onchange = e => draft.dueTime = e.target.value;
-    $("#f_express").onchange = e => { draft.express = e.target.checked; if(!draft.express){ draft.expressN = null; const eb = $("#expbox"); if(eb) eb.innerHTML = ""; } refreshNew(); };
+    $("#f_express").onchange = e => { draft.express = e.target.checked;
+      if(!draft.express){ draft.expressN = null; const eb = $("#expbox"); if(eb) eb.innerHTML = ""; }
+      else { // express = entrega el mismo día: la fecha pasa a hoy y la hora a una que no haya pasado
+        draft.due = todayStr(); const now = new Date();
+        if(!draft.dueTime || draft.dueTime <= nowHM()){ const t = new Date(now.getTime() + 2*3600000); draft.dueTime = t.getDate()===now.getDate() ? String(t.getHours()).padStart(2,"0") + ":" + String(t.getMinutes()).padStart(2,"0") : "23:30"; }
+        $("#f_due").value = draft.due; $("#f_time").value = draft.dueTime; toast("Express: se entrega el mismo día. Revisa la hora."); }
+      refreshNew(); };
     bindExpress();
     $("#f_method").onchange = e => { draft.method = e.target.value; refreshProofIn(); };
     $("#f_notes").oninput = e => draft.notes = e.target.value;
@@ -1504,6 +1527,8 @@ function bind(){
     v.querySelectorAll("[data-udel]").forEach(b => b.onclick = () => delUser(b.dataset.udel));
     v.querySelectorAll("[data-urole]").forEach(b => b.onclick = () => roleSheet(b.dataset.urole));
     $("#pAdd").onclick = () => promoSheet(null);
+    v.querySelectorAll("[data-numfix]").forEach(b => b.onclick = async () => { const r = numReport(); settings.nextNumber = r.max + 1; settings.numEpoch = (settings.numEpoch||0) + 1; await saveSettings(true); render(); toast(`El próximo recibo será el ${fmtNum(settings.nextNumber)}`); });
+    v.querySelectorAll("[data-numassign]").forEach(b => b.onclick = async () => { b.disabled = true; await assignPending(true); render(); });
     v.querySelectorAll("[data-pedit]").forEach(b => b.onclick = () => promoSheet(b.dataset.pedit));
     v.querySelectorAll("[data-zipdays]").forEach(b => b.onclick = () => zipPhotosSince(+b.dataset.zipdays));
     $("#export").onclick = exportCSV;
@@ -1692,7 +1717,7 @@ async function renderPhotoPanel(o, opts = {}){
     try{
       const {data, thumb} = await compressImage(f);
       await savePhoto({orderId:o.id, num:o.num, stage:st, data, at:Date.now(), by:me?me.u:"", slot:inp.dataset.addph, label:inp.dataset.lb}, thumb);
-      cur[st]++; await patchOrder(o.id, {photos:cur}); o.photos = cur; toast("Foto guardada"); renderPhotoPanel(o, opts);
+      cur[st]++; await patchOrder(o.id, {photos:cur}); o.photos = cur; toast("Foto guardada. Toca «Recibo en PDF» para generar el recibo con las fotos."); renderPhotoPanel(o, opts);
     }catch(err){ toast(photoErr(err)); }
   });
 }
@@ -1834,6 +1859,46 @@ function photoFiles(list){
     const bin = atob(p.data.split(",")[1]), data = new Uint8Array(bin.length); for(let i = 0; i < bin.length; i++) data[i] = bin.charCodeAt(i);
     return {name:`${slugName(p.num)}_${p.stage==="entrega"?"entrega":"recepcion"}_${count[key]}_${slugName(p.label)}.${ext}`, data};
   });
+}
+// ---- Recibo en PDF: se puede generar al registrar, agregar fotos después y volver a generarlo con las fotos ----
+async function jpegForPdf(dataUrl, maxPx){
+  const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error("img")); i.src = dataUrl; });
+  const cv = drawScaled(img, maxPx || 640), out = cv.toDataURL("image/jpeg", 0.72), w = cv.width, h = cv.height; cv.width = cv.height = 0; img.src = "";
+  return {bin: atob(out.split(",")[1]), w, h};
+}
+async function loadPhotosFull(orderId){
+  let list = [];
+  if(cloud && fb){ const sn = await fb.collection("photos").where("orderId","==",orderId).get(); list = sn.docs.map(d => d.data()); }
+  else list = await idbByOrder(orderId);
+  return list.filter(p => safeImg(p.data)).sort((a,b) => (a.stage==="entrega") - (b.stage==="entrega") || (a.at||0) - (b.at||0));
+}
+async function reciboPDF(o){
+  const R = reportPDF("Recibo", "N° " + numTxt(o)), pairs = pairsOf(o);
+  R.para(`${o.name}${o.phone ? "   ·   " + o.phone : ""}`, {bold:true, size:11});
+  R.para(`Recibido: ${fmtDate(o.createdAt,{day:"numeric",month:"long",year:"numeric",hour:"2-digit",minute:"2-digit"})}   ·   Entrega estimada: ${dueTxt(o)}${o.expressFee ? "   ·   EXPRESS: entrega el mismo dia" : ""}`, {color:"#5b7184"});
+  R.section("Detalle del pedido");
+  const rows = (o.items||[]).map(i => [i.label, String(i.qty), money(i.price), money(i.qty*i.price)]);
+  const add = (l, v, bold) => { const r = [l, "", "", v]; if(bold) r.bold = true; rows.push(r); };
+  add("Subtotal", money(o.subtotal || 0));
+  if(o.expressFee) add("Servicio express" + (o.expressPairs ? " (" + o.expressPairs + " " + (o.expressPairs===1 ? "par" : "pares") + ", entrega el mismo dia)" : " (entrega el mismo dia)"), "+" + money(o.expressFee));
+  if(o.promoDisc) add("Promocion: " + o.promoName, "-" + money(o.promoDisc));
+  if(o.manualDisc) add("Descuento " + o.manualPct + "%", "-" + money(o.manualDisc));
+  if(o.loyaltyRedeemed && o.discount) add("Lavada gratis (tarjeta de fidelidad)", "-" + money(o.discount));
+  add("TOTAL", money(o.total), true); add("Pagado", money(o.paidFull ? o.total : o.abono)); add("Saldo por pagar", money(saldo(o)), true);
+  R.table([{l:"Articulo",w:.5},{l:"Cant.",w:.1,r:1},{l:"Precio",w:.18,r:1},{l:"Total",w:.22,r:1}], rows);
+  const ph = await loadPhotosFull(o.id);
+  const mk = async list => { const out = []; for(const p of list){ try{ const j = await jpegForPdf(p.data, 640); out.push({n:R.pdf.addImage(j), w:j.w, h:j.h, label:p.label || "Foto"}); }catch(e){} } return out; };
+  const rec = await mk(ph.filter(p => p.stage==="recepcion")), ent = await mk(ph.filter(p => p.stage==="entrega"));
+  R.section(`Fotos de recepcion (${rec.length} de ${pairs})`);
+  if(rec.length) R.photos(rec); else R.para("Todavia no hay fotos de recepcion. Se pueden agregar desde el pedido y volver a generar este recibo.", {color:"#b35f00"});
+  if(ent.length){ R.section(`Fotos de entrega (${ent.length})`); R.photos(ent); }
+  if(o.notes){ R.section("Notas"); R.para(o.notes); }
+  R.para(`${settings.business} · ${settings.hours}`, {color:"#5b7184"});
+  return R.finish();
+}
+async function shareRecibo(o){
+  toast("Preparando el recibo…");
+  try{ await sharePDF(await reciboPDF(o), `recibo-${slugName(o.num)}.pdf`, msgReceipt(o)); }catch(e){ toast("No se pudo generar el recibo"); }
 }
 async function zipOrderPhotos(o){
   try{
@@ -2048,8 +2113,10 @@ function pdfWrap(s, size, maxW, bold){
   if(line) out.push(line); return out;
 }
 class MiniPDF {
-  constructor(){ this.pages = []; this.W = 595; this.H = 842; this.addPage(); }
+  constructor(){ this.pages = []; this.images = []; this.W = 595; this.H = 842; this.addPage(); }
   addPage(){ this.cur = []; this.pages.push(this.cur); }
+  addImage(im){ this.images.push(im); return this.images.length; }
+  image(n, x, y, w, h){ this.cur.push(`q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${x.toFixed(2)} ${(this.H-y-h).toFixed(2)} cm /Im${n} Do Q`); }
   rgb(hex){ const n = parseInt(hex.replace("#",""),16); return [(n>>16)/255,((n>>8)&255)/255,(n&255)/255].map(x=>x.toFixed(3)).join(" "); }
   text(x, y, s, o={}){
     const size = o.size||10, t = pdfTxt(s); if(!t) return;
@@ -2065,8 +2132,10 @@ class MiniPDF {
     add("<< /Type /Catalog /Pages 2 0 R >>"); add("");
     const f1 = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
     const f2 = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
+    const imgIds = this.images.map(im => add(`<< /Type /XObject /Subtype /Image /Width ${im.w} /Height ${im.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${im.bin.length} >>\nstream\n${im.bin}\nendstream`));
+    const xo = imgIds.length ? ` /XObject << ${imgIds.map((id,i) => `/Im${i+1} ${id} 0 R`).join(" ")} >>` : "";
     const kids = this.pages.map(p => { const c = p.join("\n"); const cid = add(`<< /Length ${c.length} >>\nstream\n${c}\nendstream`);
-      return add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${this.W} ${this.H}] /Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R >> >> /Contents ${cid} 0 R >>`); });
+      return add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${this.W} ${this.H}] /Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R >>${xo} >> /Contents ${cid} 0 R >>`); });
     objs[1] = `<< /Type /Pages /Kids [${kids.map(k=>k+" 0 R").join(" ")}] /Count ${kids.length} >>`;
     let out = "%PDF-1.4\n"; const offs = [];
     objs.forEach((o,i) => { offs.push(out.length); out += `${i+1} 0 obj\n${o}\nendobj\n`; });
@@ -2121,6 +2190,16 @@ function reportPDF(title, subtitle){
     para(t, o={}){ pdfWrap(t, o.size||9.5, CW - (o.indent||0), o.bold).forEach(l => { need(14); pdf.text(M + (o.indent||0), y+10, l, {size:o.size||9.5, bold:o.bold, color:o.color}); y += 13.5; }); y += 3; },
     bullets(list){ list.forEach(t => { need(14); pdf.text(M+4, y+10, "•", {size:10, color:BRAND, bold:true}); const ls = pdfWrap(t, 9.5, CW-16); ls.forEach((l,i) => { if(i) need(14); pdf.text(M+16, y+10, l, {size:9.5}); y += 13.5; }); y += 2; }); y += 4; },
     space(h){ y += h; },
+    photos(items){ // [{n, w, h, label}] en filas de 3
+      const per = 3, gap = 8, cw = (CW - gap*(per-1))/per, chh = 112;
+      for(let i = 0; i < items.length; i += per){
+        need(chh + 26);
+        items.slice(i, i+per).forEach((it, j) => { const x = M + j*(cw+gap), k = Math.min(cw/it.w, chh/it.h), w = it.w*k, h = it.h*k;
+          pdf.rect(x, y, cw, chh, "#eef5fb"); pdf.image(it.n, x + (cw-w)/2, y + (chh-h)/2, w, h); pdf.text(x, y + chh + 11, it.label, {size:8, color:MUT}); });
+        y += chh + 22;
+      }
+      y += 4;
+    },
     signature(labels){ need(70); y += 40; const w = (CW-40)/labels.length; labels.forEach((l,i) => { const x = M + i*(w+40); pdf.line(x, y, x+w, y, "#0c2f4b", 0.8); pdf.text(x+w/2, y+13, l, {size:8.5, color:MUT, align:"center"}); }); y += 24; },
     finish(){ const n = pdf.pages.length; pdf.pages.forEach((p,i) => { pdf.cur = p; pdf.text(595/2, 825, `${settings.business} · Página ${i+1} de ${n}`, {size:7.5, color:MUT, align:"center"}); }); return pdf.bytes(); }
   };
@@ -2704,9 +2783,17 @@ async function takeNumber(){
     // Un número que se tomó tarde (internet lento) se usa en el siguiente pedido para no dejar saltos
     try{ const sp = JSON.parse(LS.getItem(spareKey)||"null"); if(sp){ LS.removeItem(spareKey); if(sp.ep===(settings.numEpoch||0) && sp.num===fmtNum(sp.n) && !orders.some(o => o.num===sp.num)) return sp.num; } }catch(e){}
     if(navigator.onLine){
-      let late = false; const tx = nextNumberTx(null);
-      tx.then(r => { if(late && r) try{ LS.setItem(spareKey, JSON.stringify(r)); }catch(e){} }, () => {});
-      try{ return (await withTimeout(tx, 8000)).num; }catch(e){ late = true; }
+      // La primera operación tras abrir la app puede fallar un instante (conexión empezando): se reintenta antes de dejarlo "por asignar"
+      const t0 = Date.now();
+      while(Date.now() - t0 < 9000){
+        const tx = nextNumberTx(null);
+        try{ return (await withTimeout(tx, Math.max(1500, 9000 - (Date.now() - t0)))).num; }
+        catch(e){
+          if(e && e.message==="tiempo"){ tx.then(r => { if(r) try{ LS.setItem(spareKey, JSON.stringify(r)); }catch(e2){} }, () => {}); break; }
+          if(e && e.code==="permission-denied"){ toast("No se pudo tomar el N° de recibo: faltan permisos (revisa las reglas de Firebase)"); break; }
+          await new Promise(r => setTimeout(r, 1200));
+        }
+      }
     }
     return (settings.prefix||"") + "PEND-" + Array.from(crypto.getRandomValues(new Uint8Array(4)), v => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[v % 32]).join("");
   }
@@ -2715,15 +2802,42 @@ async function takeNumber(){
 }
 // Al volver internet: pone el consecutivo a los pedidos que se registraron sin conexión, en el orden en que se recibieron
 let assigning = false;
-async function assignPending(){
+let assignErr = false;
+async function assignPending(force){
   if(assigning || !(cloud && fb && me) || !navigator.onLine) return;
   const list = orders.filter(isPend).sort((x,y) => x.createdAt - y.createdAt); if(!list.length) return;
   assigning = true; let done = 0;
   try{ for(const o of list){ const r = await withTimeout(nextNumberTx(ordersCol.doc(o.id)), 15000); if(r) done++; } }
-  catch(e){} finally { assigning = false; }
+  catch(e){ if(force || !assignErr){ assignErr = true; toast("No se pudo asignar el N° de recibo: " + fbErr(e)); } } finally { assigning = false; }
   if(done) toast(done===1 ? "Se asignó el N° de recibo al pedido registrado sin internet" : `Se asignaron ${done} N° de recibo a pedidos registrados sin internet`);
 }
 const nextNumPreview = () => fmtNum(settings.nextNumber);
+// Revisión de consecutivos (administrador): repetidos, saltos, números raros, por asignar y contador adelantado o atrasado
+function numReport(){
+  const pre = settings.prefix||"", re = new RegExp("^" + pre.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(\\d{6})$");
+  const nums = [], odd = [], pend = [], seen = new Set(), dupN = new Set();
+  orders.forEach(o => { if(isPend(o)){ pend.push(o); return; } const m = re.exec(o.num||""); if(!m){ odd.push(o); return; } const n = +m[1]; nums.push(n); if(seen.has(n)) dupN.add(n); seen.add(n); });
+  const max = nums.length ? Math.max(...nums) : 0, min = nums.length ? Math.min(...nums) : 0, gaps = [];
+  for(let n = min; n <= max && gaps.length < 500; n++) if(!seen.has(n)) gaps.push(n);
+  return {pre, max, min, next:settings.nextNumber, odd, pend, gaps, dups:[...dupN].sort((a,b) => a-b)};
+}
+function numPanelHTML(){
+  const r = numReport(), f = n => r.pre + String(n).padStart(6,"0"), issues = [];
+  if(r.max && r.next > r.max + 1) issues.push(`El contador está <b>adelantado</b>: el próximo pedido saldría como <b>${f(r.next)}</b> y el último es <b>${f(r.max)}</b>.`);
+  if(r.max && r.next <= r.max) issues.push(`El contador está <b>atrasado</b>: el próximo pedido saldría como <b>${f(r.next)}</b>, pero ya existe hasta el <b>${f(r.max)}</b> (se repetiría).`);
+  const nameOf = n => orders.filter(o => o.num===f(n)).map(o => `<button type="button" class="chip" data-open="${esc(o.id)}">${esc(o.name)}</button>`).join(" ");
+  if(r.dups.length) issues.push(`Números <b>repetidos</b>: ${r.dups.slice(0,8).map(n => `${f(n)} ${nameOf(n)}`).join(" · ")}. Abre el pedido y usa «Corregir N°».`);
+  if(r.odd.length) issues.push(`<b>${r.odd.length}</b> pedido${r.odd.length===1?"":"s"} con número que no sigue el formato (por ejemplo de versiones anteriores): ${r.odd.slice(0,8).map(o => `<button type="button" class="chip" data-open="${esc(o.id)}">${esc(o.num)}</button>`).join(" ")}. Ábrelos y usa «Corregir N°».`);
+  if(r.pend.length) issues.push(`<b>${r.pend.length}</b> pedido${r.pend.length===1?"":"s"} registrado${r.pend.length===1?"":"s"} sin internet esperando su número.`);
+  if(r.gaps.length) issues.push(`Números que <b>no existen</b> entre ${f(r.min)} y ${f(r.max)}: ${r.gaps.slice(0,10).map(f).join(", ")}${r.gaps.length>10?` y ${r.gaps.length-10} más`:""}. (Pueden ser pedidos eliminados o saltos de versiones anteriores.)`);
+  const fixable = r.max && r.next !== r.max + 1;
+  return `<div class="lbl">Consecutivo de recibos</div><div class="panel pad">
+    <p class="small" style="margin:0 0 8px">Último: <b>${r.max ? f(r.max) : "—"}</b> · Próximo: <b>${f(r.next)}</b> · Pedidos revisados: ${orders.length}</p>
+    ${issues.length ? issues.map(i => `<p class="small" style="margin:6px 0;color:var(--danger)">⚠️ ${i}</p>`).join("") : `<p class="small" style="margin:4px 0;color:var(--ready)">✅ Los números van seguidos, sin repetidos ni saltos.</p>`}
+    ${fixable ? `<button class="btn block" data-numfix style="margin-top:8px">Poner el contador en ${f(r.max+1)}</button>` : ""}
+    ${r.pend.length ? `<button class="btn ghost block" data-numassign style="margin-top:8px">Asignar ahora los números pendientes</button>` : ""}
+  </div>`;
+}
 // Administrador: corrige el número de un pedido (por ejemplo uno provisional de una versión anterior)
 async function fixNumber(o){
   const raw = prompt(`N° actual: ${o.num}\n\nEscribe el número correcto (solo el número, por ejemplo 18):`, ""); if(raw==null) return;

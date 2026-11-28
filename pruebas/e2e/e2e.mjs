@@ -188,11 +188,11 @@ try {
     const base = tot();
     document.querySelector("#f_express").click(); await __w(300);
     const dueAfter = document.querySelector("#f_due").value, timeAfter = document.querySelector("#f_time").value, todayS = todayStr();
-    const all = { n: document.querySelector("#expn").textContent, total: tot() };
+    const all = { n: document.querySelector("[data-expn='clasicos']").textContent, total: tot() };
     document.querySelector("[data-expdec]").click(); await __w(200);
-    const two = { n: document.querySelector("#expn").textContent, total: tot() };
+    const two = { n: document.querySelector("[data-expn='clasicos']").textContent, total: tot() };
     document.querySelector("[data-expinc]").click(); document.querySelector("[data-expinc]").click(); await __w(200);
-    const capped = document.querySelector("#expn").textContent;
+    const capped = document.querySelector("[data-expn='clasicos']").textContent;
     document.querySelector("[data-expdec]").click(); await __w(200);
     const hadBox0 = !!document.querySelector("#pfw_in .proofbox");
     __set("#f_method", "Transferencia"); await __w(300);
@@ -207,7 +207,7 @@ try {
     return { dueAfter, timeAfter, todayS, sheetTxt, pdfBtn, addBtn, base, all, two, capped, hadBox0, hasBox, camInput, kb, id: o.id, num: o.num, pairs: o.expressPairs, fee: o.expressFee, total: o.total, proofs: o.proofs, wa };
   })()`);
   ok(xp.all.n === "3" && xp.all.total === xp.base + 3 && xp.two.n === "2" && xp.two.total === xp.base + 2 && xp.capped === "3", `express por pares: 3 pares → +$3, baja a 2 → +$2, no pasa de 3 (total $${xp.two.total})`, JSON.stringify(xp));
-  ok(xp.pairs === 2 && xp.fee === 2 && xp.total === xp.base + 2 && /2 de 3 pares se entregan el MISMO DÍA \(\+\$2\.00\)/.test(xp.wa), "el pedido guarda 2 pares express ($2) y el WhatsApp lo dice", JSON.stringify(xp));
+  ok(xp.pairs === 2 && xp.fee === 2 && xp.total === xp.base + 2 && /entrega el MISMO DÍA — 2 Zapatos clásicos \(\+\$2\.00\)/.test(xp.wa), "el pedido guarda 2 pares express ($2) y el WhatsApp lo dice", JSON.stringify(xp));
   ok(xp.dueAfter === xp.todayS && xp.timeAfter > "00:00", `al activar express la entrega pasa a HOY (${xp.dueAfter} ${xp.timeAfter}): express es entrega el mismo día`, JSON.stringify(xp));
   ok(xp.pdfBtn && xp.addBtn && /agregar las fotos después/.test(xp.sheetTxt), "al registrar sin fotos ofrece el recibo en PDF y agregar las fotos después", xp.sheetTxt);
   ok(!xp.hadBox0 && xp.hasBox && xp.camInput && xp.kb > 0 && xp.kb < 100 && xp.proofs === 1, `el comprobante solo aparece con Transferencia, con cámara y galería; pesa ${xp.kb} KB`, JSON.stringify(xp));
@@ -240,6 +240,29 @@ try {
     return { before, shown, status: o.status, mf: o.methodFinal, proofs: o.proofs, kinds: rl.map(r => r.kind) };
   })()`);
   ok(!dv.before && dv.shown && dv.status === "entregado" && dv.mf === "Transferencia" && dv.proofs === 1 && dv.kinds.join() === "saldo", "al entregar con saldo por Transferencia pide el comprobante y lo guarda (saldo)", JSON.stringify(dv));
+
+  // 5c2. Express POR ARTÍCULO: cada artículo del pedido con su propio selector
+  const ea = await ev(`(async () => {
+    go("nuevo"); await __w(400);
+    __set("#f_phone", "0996662222"); __set("#f_name", "Cliente Express Articulos");
+    const inc = [...document.querySelectorAll("[data-inc]")]; inc[0].click(); inc[0].click(); inc[4].click(); await __w(300);   // 2 zapatos clásicos + 1 gorra
+    const tot = () => Math.round(parseFloat(document.querySelector("#totals .big span:last-child").textContent.replace("$", "")) * 100) / 100;
+    const base = tot();
+    document.querySelector("#f_express").click(); await __w(300);
+    const rows = [...document.querySelectorAll("#expbox .expi span:first-child")].map(x => x.textContent);
+    const allOn = { c: document.querySelector("[data-expn='clasicos']").textContent, g: document.querySelector("[data-expn='gorras']").textContent, total: tot() };
+    document.querySelector("[data-expdec='gorras']").click(); await __w(200);             // gorra: sin express
+    document.querySelector("[data-expdec='clasicos']").click(); await __w(200);           // 1 de 2 zapatos express
+    const some = { c: document.querySelector("[data-expn='clasicos']").textContent, g: document.querySelector("[data-expn='gorras']").textContent, total: tot() };
+    const a = document.querySelector("#f_aviso"); if (!a.checked) a.click();
+    const nb = orders.length; document.querySelector("#save").click(); await __until(() => orders.length > nb && document.querySelector("#scrim"), 15000);
+    const wa = decodeURIComponent((document.querySelector("#scrim a.wa") || {}).href || ""); closeSheet();
+    const o = orders.find(x => x.name === "Cliente Express Articulos");
+    return { base, rows, allOn, some, fee: o.expressFee, pairs: o.expressPairs, exp: o.items.map(i => i.key + ":" + (i.exp || 0)).join(","), total: o.total, wa, txt: itemsText(o) };
+  })()`);
+  ok(ea.rows.length === 2 && ea.allOn.c === "2" && ea.allOn.g === "1" && ea.allOn.total === ea.base + 3, `el express aparece por artículo (${ea.rows.join(" y ")}); por defecto todos: +$3`, JSON.stringify(ea));
+  ok(ea.some.c === "1" && ea.some.g === "0" && ea.some.total === ea.base + 1 && ea.fee === 1 && ea.pairs === 1 && ea.exp === "clasicos:1,gorras:0" && ea.total === ea.base + 1, `elegir 1 de 2 zapatos y 0 gorras: +$1; el pedido guarda ${ea.exp}`, JSON.stringify(ea));
+  ok(/entrega el MISMO DÍA — 1 Zapatos clásicos \(\+\$1\.00\)/.test(ea.wa) && /\(⚡1 express\)/.test(ea.txt), "el WhatsApp detalla qué artículo es express y entrega el mismo día", ea.wa);
 
   // 5d. Recibo en PDF (sin fotos y luego con fotos), tarjeta de fidelidad (6 pares = lavada gratis) y revisión de consecutivos
   const cnt = `(s => (s.match(/\\/DCTDecode/g) || []).length)`;
@@ -426,6 +449,19 @@ try {
   await help();
   ok(await ev(`cloudCreateUser("tester", "Tester", "pruebas", "Prueba12345")`), "el administrador crea un usuario con rol Tester");
   ok(await ev(`(async () => { await __until(() => users().some(u => u.u === "tester"), 10000); go("tablero"); await __w(500); return !/Tester/.test(document.querySelector("#view").innerText); })()`), "el Tester no aparece en «Personal hoy» ni en las métricas del negocio");
+  const orf = await ev(`(async () => {
+    const sec = firebase.apps.find(a => a.name === "sec") || firebase.initializeApp(window.FIREBASE_CONFIG, "sec"); const sa = sec.auth(); try { sa.useEmulator("http://127.0.0.1:9099"); } catch (e) {}
+    await sa.setPersistence(firebase.auth.Auth.Persistence.NONE); await sa.createUserWithEmailAndPassword("huerfano@shoecleaning.app", "Prueba12345"); await sa.signOut();   // cuenta creada SIN perfil
+    const bad = await cloudCreateUser("Huerfano", "Huérfano", "recepcion", "OtraClave999");     // otra contraseña: no se puede completar
+    const ok1 = await cloudCreateUser("huerfano", "Huérfano", "recepcion", "Prueba12345");       // misma contraseña: se completa el perfil
+    await __until(() => users().some(u => u.u === "huerfano"), 10000);
+    const dup = await cloudCreateUser("huerfano", "Huérfano", "recepcion", "Prueba12345");       // ya existe completo
+    const den = await cloudCreateUser("denegado", "Sin permiso", "operaciones", "Prueba12345");  // rol que las reglas no permiten
+    const toastTxt = [...document.querySelectorAll(".toast")].map(t => t.textContent).join(" | ");
+    return { bad, ok1, dup, den, has: users().some(u => u.u === "huerfano" && u.role === "recepcion"), toastTxt };
+  })()`);
+  ok(!orf.bad && orf.ok1 && !orf.dup && orf.has, "una cuenta que quedó sin perfil se completa al volver a crearla con la misma contraseña; si ya existe completa, avisa", JSON.stringify(orf));
+  ok(!orf.den && /Publica las reglas de Firebase/.test(orf.toastTxt), "si el perfil no se puede guardar (reglas sin publicar) el aviso lo dice con claridad", orf.toastTxt);
   const realBefore = await ev(`orders.map(o => o.num).sort().join(",")`);
   await logout(); await nav(APP); await waitApp(); await help();
   try { await ev(`(async () => { await __until(() => document.querySelector("#l_u")); __set("#l_u", "tester"); __set("#l_p", "Prueba12345"); document.querySelector("#gateForm").requestSubmit(); return true; })()`); } catch {}

@@ -5,6 +5,20 @@ Desarrollo: Consultecapps
 Cada cambio nuevo se agrega ARRIBA, con su fecha.
 
 
+29-11-2026  (version 19)
+------------------------
+- Servicio express POR ARTICULO: al marcar "Servicio express" aparece cada
+  articulo del pedido con su selector (+/-) de cuantos pares de ese articulo
+  son express (por defecto todos). $1 por par; entrega el mismo dia. El pedido
+  guarda el detalle por articulo y el WhatsApp lo dice ("entrega el MISMO DIA -
+  1 Zapatos clasicos, 1 Gorras"); las tarjetas muestran (⚡N express).
+- Usuarios: si al crear un usuario la cuenta quedo a medias (por ejemplo con
+  las reglas de Firebase sin publicar: el usuario "no estaba creado" al entrar),
+  ahora se puede volver a crear con la misma contrasena y se completa el
+  perfil. Si falta publicar las reglas, el aviso lo dice claramente. Al entrar
+  con una cuenta sin perfil el mensaje es "Tu usuario no tiene perfil activo".
+- Version 19.
+
 28-11-2026  (version 18)
 ------------------------
 - La version de la app se ve en el menu del usuario (tocando el nombre arriba

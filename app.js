@@ -8,6 +8,7 @@ const SBX = "sbx_";
 const LS = { getItem: k => localStorage.getItem((SANDBOX?SBX:"")+k), setItem: (k,v) => localStorage.setItem((SANDBOX?SBX:"")+k, v), removeItem: k => localStorage.removeItem((SANDBOX?SBX:"")+k) };
 const PHOTO_DB = (SANDBOX?SBX:"") + "sc_photos";
 const RECEIPT_DB = (SANDBOX?SBX:"") + "sc_receipts";
+const APP_VERSION = "18"; // se ve en el menú del usuario y en el inicio de sesión: sirve para saber si la tablet ya tiene la versión nueva
 const RECEIPT_DAYS = 90; // comprobantes de transferencia: se guardan 90 días en la nube y en este equipo
 function clearSandbox(){ try{ Object.keys(localStorage).filter(k => k.startsWith(SBX)).forEach(k => localStorage.removeItem(k)); indexedDB.deleteDatabase(SBX + "sc_photos"); indexedDB.deleteDatabase(SBX + "sc_receipts"); }catch(e){} }
 try{ if(!SANDBOX && Object.keys(localStorage).some(k => k.startsWith(SBX))) clearSandbox(); }catch(e){}
@@ -468,7 +469,7 @@ function renderUser(){
   if(!me){ b.hidden = true; return; }
   b.hidden = false;
   b.innerHTML = `<span>👤 ${esc(me.name||me.u)}</span><small>${ROLE[me.role]}</small>`; b.setAttribute("aria-label", "Sesión de "+(me.name||me.u)+", "+ROLE[me.role]);
-  b.onclick = () => openSheet(`<h2>${esc(me.name||me.u)}</h2><p class="muted" style="margin:0">@${esc(me.u)} · <span class="rolepill r-${me.role}">${ROLE[me.role]}</span></p>
+  b.onclick = () => openSheet(`<h2>${esc(me.name||me.u)}</h2><p class="muted" style="margin:0">@${esc(me.u)} · <span class="rolepill r-${me.role}">${ROLE[me.role]}</span></p><p class="small muted" style="margin:6px 0 0">Versión ${APP_VERSION}</p>
     <div class="stack">${cloud?`<button class="btn ghost block" id="myPw">Cambiar mi contraseña</button>`:""}${SANDBOX?`<button class="btn ghost block" id="sbxRole">Ver como ${ROLE[isAdmin()?"recepcion":"admin"]}</button>`:""}<button class="btn block" id="doLogout">${SANDBOX?"Salir de pruebas":"Cerrar sesión"}</button><button class="btn ghost block" data-close>Cancelar</button></div>`) || ($("#doLogout").onclick = () => logout(), $("#sbxRole") && ($("#sbxRole").onclick = () => sandboxRole(isAdmin()?"recepcion":"admin")), $("#myPw") && ($("#myPw").onclick = myPwSheet));
 }
 function renderGate(){
@@ -512,7 +513,7 @@ function renderGate(){
       <div class="field"><label for="l_p">Contraseña</label><input class="input" id="l_p" type="password" required autocomplete="current-password"></div>
       <button class="btn block" type="submit" style="min-height:52px">Entrar</button>
       ${cloud?`<button type="button" class="btn ghost block" id="forgot" style="margin-top:10px">¿Olvidaste tu contraseña?</button>`:`<p class="small muted" style="margin:14px 0 0">¿Olvidaste tu contraseña? Pide al administrador que te asigne una nueva.</p>`}
-      <p class="small muted" style="margin:8px 0 0"><a href="privacidad.html" target="_blank" rel="noopener">Aviso de privacidad</a></p></form></div>`;
+      <p class="small muted" style="margin:8px 0 0"><a href="privacidad.html" target="_blank" rel="noopener">Aviso de privacidad</a> · Versión ${APP_VERSION}</p></form></div>`;
     const fg = $("#forgot");
     if(fg) fg.onclick = () => {
       const v = $("#l_u").value.trim().toLowerCase();
@@ -3050,4 +3051,16 @@ setTimeout(() => { if(!ready){ if(cloud) cloudError = true; ready = true; restor
   }catch(e){ setSync("En este dispositivo"); if(!ready){ ready = true; restoreSession(); render(); } }
 })();
 })();
-if("serviceWorker" in navigator){ window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(()=>{})); }
+if("serviceWorker" in navigator){
+  window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(()=>{}));
+  // Cuando llega una versión nueva, se avisa para actualizar (no se recarga sola para no perder un pedido a medio llenar)
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if(!hadController || document.getElementById("updbar")) return;
+    const b = document.createElement("div"); b.id = "updbar"; b.setAttribute("role","status");
+    b.style.cssText = "position:fixed;left:12px;right:12px;bottom:84px;z-index:90;background:#0c2f4b;color:#fff;border-radius:14px;padding:12px 14px;display:flex;gap:10px;align-items:center;justify-content:space-between;box-shadow:0 8px 24px rgba(0,0,0,.35);font:600 .9rem system-ui,sans-serif";
+    b.innerHTML = '<span>Hay una versión nueva de la app.</span><button type="button" style="border:0;border-radius:10px;padding:10px 14px;font-weight:800;background:#3fc1b0;color:#04201c">Actualizar</button>';
+    b.querySelector("button").onclick = () => location.reload();
+    document.body.appendChild(b);
+  });
+}

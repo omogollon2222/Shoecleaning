@@ -5,6 +5,16 @@ Desarrollo: Consultecapps
 Cada cambio nuevo se agrega ARRIBA, con su fecha.
 
 
+28-11-2026  (version 18)
+------------------------
+- La version de la app se ve en el menu del usuario (tocando el nombre arriba
+  a la derecha) y en la pantalla de inicio de sesion ("Version 18"). Sirve para
+  confirmar que la tablet ya tiene la version nueva (por ejemplo, para ver el
+  rol Tester).
+- Cuando llega una version nueva aparece el aviso "Hay una version nueva de la
+  app" con el boton Actualizar (no recarga sola para no perder un pedido a
+  medio llenar). La primera vez hay que cerrar y abrir la app con internet.
+
 28-11-2026  (version 17)
 ------------------------
 - Servicio express por numero de pares: casilla "Servicio express" y un

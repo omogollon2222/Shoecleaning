@@ -8,7 +8,7 @@ const SBX = "sbx_";
 const LS = { getItem: k => localStorage.getItem((SANDBOX?SBX:"")+k), setItem: (k,v) => localStorage.setItem((SANDBOX?SBX:"")+k, v), removeItem: k => localStorage.removeItem((SANDBOX?SBX:"")+k) };
 const PHOTO_DB = (SANDBOX?SBX:"") + "sc_photos";
 const RECEIPT_DB = (SANDBOX?SBX:"") + "sc_receipts";
-const APP_VERSION = "22"; // se ve en el menú del usuario y en el inicio de sesión: sirve para saber si la tablet ya tiene la versión nueva
+const APP_VERSION = "23"; // se ve en el menú del usuario y en el inicio de sesión: sirve para saber si la tablet ya tiene la versión nueva
 const RECEIPT_DAYS = 90; // comprobantes de transferencia: se guardan 90 días en la nube y en este equipo
 function clearSandbox(){ try{ Object.keys(localStorage).filter(k => k.startsWith(SBX)).forEach(k => localStorage.removeItem(k)); indexedDB.deleteDatabase(SBX + "sc_photos"); indexedDB.deleteDatabase(SBX + "sc_receipts"); }catch(e){} }
 try{ if(!SANDBOX && Object.keys(localStorage).some(k => k.startsWith(SBX))) clearSandbox(); }catch(e){}
@@ -66,7 +66,7 @@ const norm = o => {
   c.createdAt = TS(c.createdAt);
   c.dueDate = DATE(c.dueDate);
   c.dueTime = TIME(c.dueTime); if(!c.dueTime) delete c.dueTime;
-  c.expressFee = NUM(c.expressFee, 100); if(!c.expressFee) delete c.expressFee;
+  c.expressFee = NUM(c.expressFee, 99999); if(!c.expressFee) delete c.expressFee;
   c.expressPairs = Math.round(NUM(c.expressPairs, 100)); if(!c.expressPairs) delete c.expressPairs;
   c.proofs = Math.round(NUM(c.proofs, 10)); if(!c.proofs) delete c.proofs;
   c.items = Array.isArray(c.items) ? c.items.slice(0, 50).filter(i => i && typeof i === "object").map(i => ({key:STR(i.key,40), label:STR(i.label,80), qty:Math.round(NUM(i.qty, 999)), price:NUM(i.price, 10000), ...(i.exp ? {exp:Math.round(NUM(i.exp, 999))} : {})})) : [];
@@ -923,16 +923,19 @@ function expressSumHTML(c){
   if(!c.expressN) return "";
   return `⚡ <b>${c.expressN} par${c.expressN===1?"":"es"} con servicio express · +${money(c.express)}</b> <span class="muted">(${money(expFee())} por par · entrega el mismo día)</span>`;
 }
+// Express = entrega el mismo día: cuando el pedido pasa a tener pares express, la fecha pasa a hoy y la hora a una que no haya pasado
+function applyExpressDue(c){
+  if(!c.expressN){ draft.expDue = false; return; }
+  if(draft.expDue) return;
+  draft.expDue = true; draft.due = todayStr(); const now = new Date();
+  if(!draft.dueTime || draft.dueTime <= nowHM()){ const t = new Date(now.getTime() + 2*3600000); draft.dueTime = t.getDate()===now.getDate() ? String(t.getHours()).padStart(2,"0") + ":" + String(t.getMinutes()).padStart(2,"0") : "23:30"; }
+  const fd = $("#f_due"), ft = $("#f_time"); if(fd) fd.value = draft.due; if(ft) ft.value = draft.dueTime;
+  toast("Express: se entrega el mismo día. Revisa la hora.");
+}
 function bindExpress(){
   document.querySelectorAll("[data-exp]").forEach(cb => cb.onchange = () => {
-    const had = Object.values(draft.expressBy||{}).some(Boolean);
     draft.expressBy = Object.assign({}, draft.expressBy, {[cb.dataset.exp]: cb.checked});
     cb.closest(".svc").classList.toggle("exp", cb.checked);
-    if(!had && cb.checked){ // express = entrega el mismo día: la fecha pasa a hoy y la hora a una que no haya pasado
-      draft.due = todayStr(); const now = new Date();
-      if(!draft.dueTime || draft.dueTime <= nowHM()){ const t = new Date(now.getTime() + 2*3600000); draft.dueTime = t.getDate()===now.getDate() ? String(t.getHours()).padStart(2,"0") + ":" + String(t.getMinutes()).padStart(2,"0") : "23:30"; }
-      $("#f_due").value = draft.due; $("#f_time").value = draft.dueTime; toast("Express: se entrega el mismo día. Revisa la hora.");
-    }
     refreshNew();
   });
 }
@@ -1006,6 +1009,7 @@ function refreshNew(){
   $("#reward").innerHTML = rewardHTML(c);
   const r = $("#f_reward"); if(r) r.onchange = e => { draft.useReward = e.target.checked; if(draft.useReward){ draft.promoId = ""; draft.manualOn = false; } const box = $("#disc"); if(box){ box.innerHTML = discHTML(calc()); bindDisc(); } refreshNew(); };
   const sv = $("#d_save"); if(sv) sv.textContent = "−" + money(c.pc.disc);
+  applyExpressDue(c);
   const es = $("#expsum"); if(es) es.innerHTML = expressSumHTML(c);
   refreshProofIn();
   // Si cambian los artículos, cambian los espacios para fotos (una por par)
@@ -2960,7 +2964,7 @@ async function cloudCreateUser(u, n, role, p){
       if(!(err.code||"").includes("email-already-in-use")) throw err;
       // La cuenta ya existe: si quedó SIN perfil (por ejemplo, un intento anterior con las reglas sin publicar) se completa
       // cuando la contraseña es la misma; si ya tiene perfil, es un usuario repetido.
-      try{ cred = await sa.signInWithEmailAndPassword(toEmail(u), p); }catch(e2){ throw err; }
+      try{ cred = await sa.signInWithEmailAndPassword(toEmail(u), p); }catch(e2){ const er = new Error("existe"); er.code = "exists-other-pass"; throw er; }
       const ex = await fb.doc("users/" + cred.user.uid).get().catch(() => null);
       if(ex && ex.exists){ await sa.signOut().catch(()=>{}); throw err; }
     }
@@ -2969,10 +2973,12 @@ async function cloudCreateUser(u, n, role, p){
     await sa.signOut();
     return true;
   }catch(err){
-    toast(err && err.code==="profile-denied" ? "La cuenta se creó pero no se pudo guardar su perfil (permiso denegado). Publica las reglas de Firebase y vuelve a crear el usuario con la misma contraseña." : fbErr(err), 7000);
+    toast(err && err.code==="profile-denied" ? "La cuenta se creó pero no se pudo guardar su perfil (permiso denegado). Publica las reglas de Firebase y vuelve a crear el usuario con la misma contraseña." : err && err.code==="exists-other-pass" ? "Ese usuario ya existe en Firebase. Si no aparece en la lista, quedó a medias: créalo con la misma contraseña de la primera vez o bórralo en Firebase → Authentication y créalo de nuevo." : fbErr(err), 8000);
     return false;
   }
 }
+// Administrador por correo: se crea la cuenta con una clave al azar que nadie conoce
+// y Firebase le envía el enlace para que ponga la suya.
 async function cloudInviteAdmin(email, n){
   try{
     const sec = firebase.apps.find(a => a.name==="sec") || firebase.initializeApp(window.FIREBASE_CONFIG, "sec");

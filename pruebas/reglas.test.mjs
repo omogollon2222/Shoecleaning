@@ -291,7 +291,8 @@ test("recepción NO se da el rol Pruebas ni Administrador", async () => {
   await assertFails(db("r1").doc("users/r1").update({ role: "pruebas" }));
 });
 test("pedido con servicio express de $1 y hora de entrega", () => assertSucceeds(db("r1").doc("orders/e1").set(order({ id: "e1", expressFee: 1, dueTime: "17:30", total: 5, abono: 5, subtotal: 4 }))));
-test("express de $500 se rechaza", () => assertFails(db("r1").doc("orders/e2").set(order({ id: "e2", expressFee: 500 }))));
+test("express de $500000 se rechaza", () => assertFails(db("r1").doc("orders/e2").set(order({ id: "e2", expressFee: 500000 }))));
+test("express de $150 (varios pares con costo alto) se acepta", () => assertSucceeds(db("r1").doc("orders/e3").set(order({ id: "e3", expressFee: 150, expressPairs: 30, subtotal: 120, total: 270, abono: 270 }))));
 const pend = async () => env.withSecurityRulesDisabled(async c => { await c.firestore().doc("orders/pe").set(order({ id: "pe", num: "BPEND-AB12CD34" })); });
 test("recepción pone el consecutivo a un pedido sin internet (en una sola operación)", async () => {
   await pend(); const f = db("r1"); const b = f.batch();

@@ -60,7 +60,7 @@ service cloud.firestore {
         && (!('promoOk' in ks)     || d.promoOk is bool)
         && (!('dueDate' in ks)     || d.dueDate is string)
         && (!('dueTime' in ks)     || d.dueTime is string)
-        && (!('expressFee' in ks)  || (d.expressFee is number && d.expressFee >= 0 && d.expressFee <= 100))
+        && (!('expressFee' in ks)  || (d.expressFee is number && d.expressFee >= 0 && d.expressFee < 100000))
         && (!('expressPairs' in ks) || (d.expressPairs is int && d.expressPairs >= 0 && d.expressPairs <= 100))
         && (!('proofs' in ks)      || (d.proofs is int && d.proofs >= 0 && d.proofs <= 10))
         && (!('createdAt' in ks)   || (d.createdAt is number && d.createdAt <= request.time.toMillis() + 600000))

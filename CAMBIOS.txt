@@ -5,6 +5,17 @@ Desarrollo: Consultecapps
 Cada cambio nuevo se agrega ARRIBA, con su fecha.
 
 
+29-11-2026  (version 23)
+------------------------
+- Revision de codigo del express:
+  * Con un costo express alto y varios pares el total del express podia pasar de
+    $100 y las reglas lo rechazaban: ahora el limite es mucho mayor (REQUIERE
+    publicar las reglas de Firebase otra vez).
+  * La entrega pasa a "hoy" cuando el pedido realmente tiene pares express (antes
+    tambien se cambiaba al marcar un producto sin pares).
+  * Mensaje claro cuando se crea un usuario que ya existe a medias en Firebase.
+- Version 23.
+
 29-11-2026  (version 22)
 ------------------------
 - Nuevo pedido: encabezado sobre la lista de articulos (Articulo, Cantidad,

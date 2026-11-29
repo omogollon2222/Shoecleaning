@@ -8,7 +8,7 @@ const SBX = "sbx_";
 const LS = { getItem: k => localStorage.getItem((SANDBOX?SBX:"")+k), setItem: (k,v) => localStorage.setItem((SANDBOX?SBX:"")+k, v), removeItem: k => localStorage.removeItem((SANDBOX?SBX:"")+k) };
 const PHOTO_DB = (SANDBOX?SBX:"") + "sc_photos";
 const RECEIPT_DB = (SANDBOX?SBX:"") + "sc_receipts";
-const APP_VERSION = "19"; // se ve en el menú del usuario y en el inicio de sesión: sirve para saber si la tablet ya tiene la versión nueva
+const APP_VERSION = "20"; // se ve en el menú del usuario y en el inicio de sesión: sirve para saber si la tablet ya tiene la versión nueva
 const RECEIPT_DAYS = 90; // comprobantes de transferencia: se guardan 90 días en la nube y en este equipo
 function clearSandbox(){ try{ Object.keys(localStorage).filter(k => k.startsWith(SBX)).forEach(k => localStorage.removeItem(k)); indexedDB.deleteDatabase(SBX + "sc_photos"); indexedDB.deleteDatabase(SBX + "sc_receipts"); }catch(e){} }
 try{ if(!SANDBOX && Object.keys(localStorage).some(k => k.startsWith(SBX))) clearSandbox(); }catch(e){}
@@ -28,7 +28,7 @@ const DEFAULT_SERVICES = [
 const DEFAULTS = {
   business:"Shoe Cleaning", phone:"0980035702", hours:"Lunes a Sábado, 9am – 18h",
   cc:"593", prefix:"B", nextNumber:574,
-  loyaltyVisits:10, loyaltyPairs:6, loyaltyMonths:6, loyaltyPct:30, inactiveDays:45, deliveryDays:3, notifyAll:true, reportPhone:"", photoDays:60,
+  expressFee:1, loyaltyVisits:10, loyaltyPairs:6, loyaltyMonths:6, loyaltyPct:30, inactiveDays:45, deliveryDays:3, notifyAll:true, reportPhone:"", photoDays:60,
   services:DEFAULT_SERVICES
 };
 const ST = {
@@ -44,7 +44,7 @@ const OLD_PROC = ["lavado","secado","esterilizacion"]; // etapas de versiones an
 // queda con su tipo correcto. Así un dato alterado no puede inyectar HTML ni romper la app.
 const ORDER_KEYS = new Set(["id","num","name","phone","phoneKey","items","subtotal","discount","discountPct","total","abono","paidFull","method","notes","status","createdAt","dueDate","loyaltyRedeemed","createdBy","photos","avisoOk","promoOk","erasedAt","readyAt","deliveredAt","deliveredBy","cobradoEntrega","methodFinal","notifiedStatus","notifiedAt",...FLOW.slice(0,3).flatMap(s => [s+"At", s+"By"]),"promoName","promoDisc","manualPct","manualDisc","expressFee","dueTime","expressPairs","proofs"]);
 const TIME = v => typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : "";
-const EXPRESS_FEE = 1; // servicio express: $1 por cada par que lo pida
+const expFee = () => (settings && typeof settings.expressFee === "number") ? settings.expressFee : 1; // servicio express: costo por par (Ajustes)
 const NUM = (v, max=1e6) => { const n = Number(v); return isFinite(n) && n >= 0 ? Math.min(n, max) : 0; };
 const STR = (v, max=200) => typeof v === "string" ? v.slice(0, max) : (v == null ? "" : String(v).slice(0, max));
 const TS = v => { const n = Number(v); return isFinite(n) && n > 0 ? n : 0; };
@@ -110,7 +110,7 @@ function normSettings(s){
   const out = Object.assign(d, {
     business: STR(x.business, 80) || d.business, phone: STR(x.phone, 30), hours: STR(x.hours, 120), cc: digits(x.cc).slice(0,4) || "593",
     prefix: STR(x.prefix, 6).replace(/[^A-Za-z0-9-]/g,""), nextNumber: INT(x.nextNumber, 1, 1e8, d.nextNumber),
-    loyaltyVisits: INT(x.loyaltyVisits, 1, 100, d.loyaltyVisits), loyaltyPairs: INT(x.loyaltyPairs, 1, 100, d.loyaltyPairs), loyaltyMonths: INT(x.loyaltyMonths, 1, 60, d.loyaltyMonths),
+    expressFee: r2(Math.min(100, Math.max(0.01, NUM(x.expressFee ?? d.expressFee) || d.expressFee))), loyaltyVisits: INT(x.loyaltyVisits, 1, 100, d.loyaltyVisits), loyaltyPairs: INT(x.loyaltyPairs, 1, 100, d.loyaltyPairs), loyaltyMonths: INT(x.loyaltyMonths, 1, 60, d.loyaltyMonths),
     loyaltyPct: Math.min(100, NUM(x.loyaltyPct ?? d.loyaltyPct)), inactiveDays: INT(x.inactiveDays, 1, 3650, d.inactiveDays),
     deliveryDays: INT(x.deliveryDays, 0, 60, d.deliveryDays), notifyAll: x.notifyAll !== false, reportPhone: STR(x.reportPhone, 30),
     photoDays: INT(x.photoDays, 7, 365, d.photoDays), numEpoch: INT(x.numEpoch, 0, 1e6, 0)
@@ -849,7 +849,7 @@ function restoreDraft(){
 }
 function newDraft(){
   pendingPhotos.recepcion = {}; pendingProof.in = null;
-  draft = {name:"", phone:"", qty:{}, price:{}, due: todayStr(settings.deliveryDays), dueTime:"18:00", express:false, expressBy:null, abonoMode:"total", abono:"", method:"Efectivo", notes:"", useReward:true, avisoOk:false, promoOk:false, promoId:"", promoUnits:"", promoReq:false, manualOn:false, manualPct:""};
+  draft = {name:"", phone:"", qty:{}, price:{}, due: todayStr(settings.deliveryDays), dueTime:"18:00", expressBy:{}, abonoMode:"total", abono:"", method:"Efectivo", notes:"", useReward:true, avisoOk:false, promoOk:false, promoId:"", promoUnits:"", promoReq:false, manualOn:false, manualPct:""};
   settings.services.forEach(s => { draft.qty[s.key]=0; draft.price[s.key]=fmt2(s.price); });
 }
 // Descuentos: promoción del día + descuento manual (máx. 15%) se pueden sumar.
@@ -891,8 +891,8 @@ function calc(){
   const discount = r2(pc.disc + manualDisc + loyalDisc);
   const pairsTotal = items.reduce((t,i) => t + i.qty, 0);
   const expressBy = {}; let expressN = 0; // express por artículo: cuántos pares de cada uno (por defecto, todos sus pares)
-  if(draft.express) items.forEach(i => { const want = draft.expressBy && draft.expressBy[i.key] != null ? draft.expressBy[i.key] : i.qty; const n = Math.min(i.qty, Math.max(0, Math.round(want))); if(n > 0){ expressBy[i.key] = n; expressN += n; } });
-  const express = r2(expressN * EXPRESS_FEE); // se suma después de los descuentos
+  items.forEach(i => { if(draft.expressBy && draft.expressBy[i.key]){ expressBy[i.key] = i.qty; expressN += i.qty; } });
+  const express = r2(expressN * expFee()); // se suma después de los descuentos
   const total = r2(subtotal-discount+express);
   const abono = draft.abonoMode==="total" ? total : draft.abonoMode==="nada" ? 0 : r2(Math.min(total, Math.max(0, parseNum(draft.abono))));
   return {items, subtotal, discount, total, abono, saldo: Math.max(0, r2(total-abono)), l, apply, promo, pc, manualPct, manualDisc, loyalDisc, freeVal, express, expressN, expressBy, pairsTotal};
@@ -918,25 +918,31 @@ function bindDisc(){
   const mo = $("#d_mon"); if(mo) mo.onchange = e => { draft.manualOn = e.target.checked; if(draft.manualOn) draft.useReward = false; redo(); if(draft.manualOn && $("#d_mpct")) $("#d_mpct").focus(); };
   const mp = $("#d_mpct"); if(mp) mp.oninput = e => { draft.manualPct = e.target.value; if(parseNum(e.target.value) > MANUAL_MAX) toast(`El descuento manual es de máximo ${MANUAL_MAX}%`); refreshNew(); };
 }
-// Express: se elige cuántos pares de la orden lo piden ($1 por par)
-function expressHTML(c){
-  if(!draft.express) return "";
-  if(!c.items.length) return `<p class="small muted" style="margin:8px 0 0">Agrega artículos para elegir cuáles son express.</p>`;
-  return `<div class="expl"><small style="display:block;margin:10px 0 2px;color:var(--muted)">⚡ Entrega el mismo día · elige cuántos pares de cada artículo</small>
-    ${c.items.map(i => `<div class="expn expi"><span>${esc(i.label)}</span><div class="step"><button type="button" data-expdec="${esc(i.key)}" aria-label="Menos ${esc(i.label)} express">−</button><span data-expn="${esc(i.key)}">${c.expressBy[i.key]||0}</span><button type="button" data-expinc="${esc(i.key)}" aria-label="Más ${esc(i.label)} express">+</button></div><small>de ${i.qty}</small></div>`).join("")}
-    <p class="small" style="margin:8px 0 0"><b>${c.expressN} par${c.expressN===1?"":"es"} express · +${money(c.express)}</b></p></div>`;
+// Express: casilla frente a cada producto (todos los pares de ese producto); el costo por par se cambia en Ajustes
+function expressSumHTML(c){
+  if(!c.expressN) return "";
+  return `⚡ <b>${c.expressN} par${c.expressN===1?"":"es"} con servicio express · +${money(c.express)}</b> <span class="muted">(${money(expFee())} por par · entrega el mismo día)</span>`;
 }
 function bindExpress(){
-  const step = (key, d) => { const c = calc(), it = c.items.find(i => i.key===key); if(!it) return; draft.expressBy = Object.assign({}, draft.expressBy, {[key]: Math.min(it.qty, Math.max(0, (c.expressBy[key]||0) + d))}); refreshNew(); };
-  document.querySelectorAll("[data-expinc]").forEach(b => b.onclick = () => step(b.dataset.expinc, 1));
-  document.querySelectorAll("[data-expdec]").forEach(b => b.onclick = () => step(b.dataset.expdec, -1));
+  document.querySelectorAll("[data-exp]").forEach(cb => cb.onchange = () => {
+    const had = Object.values(draft.expressBy||{}).some(Boolean);
+    draft.expressBy = Object.assign({}, draft.expressBy, {[cb.dataset.exp]: cb.checked});
+    cb.closest(".svc").classList.toggle("exp", cb.checked);
+    if(!had && cb.checked){ // express = entrega el mismo día: la fecha pasa a hoy y la hora a una que no haya pasado
+      draft.due = todayStr(); const now = new Date();
+      if(!draft.dueTime || draft.dueTime <= nowHM()){ const t = new Date(now.getTime() + 2*3600000); draft.dueTime = t.getDate()===now.getDate() ? String(t.getHours()).padStart(2,"0") + ":" + String(t.getMinutes()).padStart(2,"0") : "23:30"; }
+      $("#f_due").value = draft.due; $("#f_time").value = draft.dueTime; toast("Express: se entrega el mismo día. Revisa la hora.");
+    }
+    refreshNew();
+  });
 }
 function viewNew(){
   const c = calc();
   let svc = "";
   settings.services.forEach(s => {
-    svc += `<div class="svc ${draft.qty[s.key]>0?"on":""}">
-      <div class="nm">${esc(s.label)}</div>
+    const ex = !!(draft.expressBy && draft.expressBy[s.key]);
+    svc += `<div class="svc ${draft.qty[s.key]>0?"on":""} ${ex?"exp":""}">
+      <label class="nmx"><input type="checkbox" data-exp="${s.key}" ${ex?"checked":""} aria-label="Servicio express para ${esc(s.label)}"><span><span class="nm">${esc(s.label)}</span><small class="exps">⚡ Express +${money(expFee())}</small></span></label>
       <div class="step"><button type="button" data-dec="${s.key}" aria-label="Quitar ${esc(s.label)}">−</button><span id="q_${s.key}">${draft.qty[s.key]}</span><button type="button" data-inc="${s.key}" aria-label="Agregar ${esc(s.label)}">+</button></div>
       <input class="price" type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off" data-price="${s.key}" value="${esc(draft.price[s.key])}" aria-label="Precio ${esc(s.label)}">
     </div>`;
@@ -949,7 +955,7 @@ function viewNew(){
   <div id="reward">${rewardHTML(c)}</div>
   <div class="lbl">Artículos</div>
   <div class="panel">${svc}</div>
-  <div class="expressck"><label class="ck"><input type="checkbox" id="f_express" ${draft.express?"checked":""}> <span>⚡ <b>Servicio express</b> (+${money(EXPRESS_FEE)} por par · entrega el mismo día)</span></label><div id="expbox">${expressHTML(c)}</div></div>
+  <div class="expsum" id="expsum">${expressSumHTML(c)}</div>
   <div class="lbl">Entrega estimada</div>
   <div class="two">
     <div class="field"><label for="f_due">Fecha</label><input class="input" id="f_due" type="date" min="${todayStr()}" value="${esc(draft.due)}"></div>
@@ -999,7 +1005,7 @@ function refreshNew(){
   $("#reward").innerHTML = rewardHTML(c);
   const r = $("#f_reward"); if(r) r.onchange = e => { draft.useReward = e.target.checked; if(draft.useReward){ draft.promoId = ""; draft.manualOn = false; } const box = $("#disc"); if(box){ box.innerHTML = discHTML(calc()); bindDisc(); } refreshNew(); };
   const sv = $("#d_save"); if(sv) sv.textContent = "−" + money(c.pc.disc);
-  const eb = $("#expbox"); if(eb && draft.express){ eb.innerHTML = expressHTML(c); bindExpress(); }
+  const es = $("#expsum"); if(es) es.innerHTML = expressSumHTML(c);
   refreshProofIn();
   // Si cambian los artículos, cambian los espacios para fotos (una por par)
   const units = photoUnits(c.items), pp = $("#pp_recepcion");
@@ -1030,7 +1036,6 @@ async function submitNew(){
   if(c.total<=0){ toast("Revisa los precios: el total es $0.00"); return; }
   if(!DATE(draft.due) || !TIME(draft.dueTime)){ toast("Pon la fecha y la hora estimada de entrega"); $(!DATE(draft.due) ? "#f_due" : "#f_time").focus(); return; }
   if(draft.due < todayStr() || (draft.due===todayStr() && draft.dueTime <= nowHM())){ toast("La entrega estimada ya pasó: revisa la fecha y la hora"); $("#f_time").focus(); return; }
-  if(draft.express && !c.expressN){ toast("Elige al menos un par con servicio express o desmarca la casilla"); return; }
   if(c.express && c.expressN >= c.pairsTotal && draft.due !== todayStr() && !confirm("El servicio express es entrega el mismo día, pero la fecha de entrega es otra.\n\n¿Registrar el pedido así?")) return;
   if(!draft.avisoOk){ toast("Marca que informaste al cliente sobre el uso de sus datos"); $("#f_aviso").focus(); return; }
   if(c.promo && c.promo.req && !draft.promoReq){ toast("Confirma el requisito de la promoción: " + c.promo.req); const rq = $("#d_req"); if(rq) rq.focus(); return; }
@@ -1335,6 +1340,11 @@ function viewSettings(){
   return `<h2 style="font-size:1.4rem;margin-bottom:14px">Ajustes</h2>
   <div class="lbl">Precios</div>
   <div class="panel">${settings.services.map((s,i)=>`<div class="svc" style="grid-template-columns:1fr 90px"><input class="input" style="min-height:40px;padding:8px 10px" data-sl="${i}" value="${esc(s.label)}" aria-label="Nombre del servicio"><input class="price" type="text" inputmode="decimal" data-sp="${i}" value="${fmt2(s.price)}" aria-label="Precio de ${esc(s.label)}"></div>`).join("")}</div>
+  <div class="lbl">Servicio express</div>
+  <div class="panel pad">
+    <div class="two"><div class="field"><label for="s_ex">Costo por cada par express ($)</label><input class="input" id="s_ex" inputmode="decimal" value="${fmt2(settings.expressFee)}"></div></div>
+    <p class="small muted" style="margin:0">En «Nuevo pedido» cada producto tiene su casilla ⚡ Express. Al marcarla se suma este costo por cada par de ese producto y la entrega es el mismo día. Mínimo $0.01, máximo $100.</p>
+  </div>
   <div class="lbl">Fidelización</div>
   <div class="panel pad">
     <div class="two"><div class="field"><label for="s_lv">Pares para una lavada gratis</label><input class="input" id="s_lv" inputmode="numeric" value="${settings.loyaltyPairs}"></div>
@@ -1392,6 +1402,7 @@ async function saveSettingsForm(){
   const n = (id,def) => { const raw = String($(id).value||"").trim(); return raw==="" ? def : parseNum(raw); };
   document.querySelectorAll("[data-sl]").forEach(el => settings.services[+el.dataset.sl].label = el.value.trim() || settings.services[+el.dataset.sl].label);
   document.querySelectorAll("[data-sp]").forEach(el => settings.services[+el.dataset.sp].price = r2(Math.max(0, n("[data-sp='"+el.dataset.sp+"']",0))));
+  settings.expressFee = r2(Math.min(100, Math.max(0.01, n("#s_ex",1))));
   settings.loyaltyPairs = Math.max(1, Math.round(n("#s_lv",6)));
   settings.loyaltyMonths = Math.max(1, Math.round(n("#s_lm",6)));
   settings.inactiveDays = Math.max(1, Math.round(n("#s_id",45)));
@@ -1502,13 +1513,6 @@ function bind(){
     $("#f_name").oninput = e => { draft.name = e.target.value; showSuggest(); };
     $("#f_due").onchange = e => draft.due = e.target.value;
     $("#f_time").onchange = e => draft.dueTime = e.target.value;
-    $("#f_express").onchange = e => { draft.express = e.target.checked;
-      if(!draft.express){ draft.expressBy = null; const eb = $("#expbox"); if(eb) eb.innerHTML = ""; }
-      else { // express = entrega el mismo día: la fecha pasa a hoy y la hora a una que no haya pasado
-        draft.due = todayStr(); const now = new Date();
-        if(!draft.dueTime || draft.dueTime <= nowHM()){ const t = new Date(now.getTime() + 2*3600000); draft.dueTime = t.getDate()===now.getDate() ? String(t.getHours()).padStart(2,"0") + ":" + String(t.getMinutes()).padStart(2,"0") : "23:30"; }
-        $("#f_due").value = draft.due; $("#f_time").value = draft.dueTime; toast("Express: se entrega el mismo día. Revisa la hora."); }
-      refreshNew(); };
     bindExpress();
     $("#f_method").onchange = e => { draft.method = e.target.value; refreshProofIn(); };
     $("#f_notes").oninput = e => draft.notes = e.target.value;

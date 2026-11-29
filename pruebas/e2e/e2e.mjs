@@ -161,7 +161,7 @@ try {
     const cam = [...document.querySelectorAll("#pp_recepcion input[capture]")].length, gal = document.querySelectorAll("#pp_recepcion label.gal").length;
     const tot = () => Math.round(parseFloat(document.querySelector("#totals .big span:last-child").textContent.replace("$","")) * 100) / 100;
     const before = tot();
-    document.querySelector("#f_express").click(); await __w(300);
+    document.querySelector("[data-exp='clasicos']").click(); await __w(300);
     const after = tot();
     const hasExpressRow = /Servicio express/.test(document.querySelector("#totals").innerText);
     const a = document.querySelector("#f_aviso"); if (!a.checked) a.click();
@@ -186,14 +186,12 @@ try {
     for (let i = 0; i < 3; i++) document.querySelectorAll("[data-inc]")[0].click(); await __w(300);
     const tot = () => Math.round(parseFloat(document.querySelector("#totals .big span:last-child").textContent.replace("$","")) * 100) / 100;
     const base = tot();
-    document.querySelector("#f_express").click(); await __w(300);
+    document.querySelector("[data-exp='clasicos']").click(); await __w(300);
     const dueAfter = document.querySelector("#f_due").value, timeAfter = document.querySelector("#f_time").value, todayS = todayStr();
-    const all = { n: document.querySelector("[data-expn='clasicos']").textContent, total: tot() };
-    document.querySelector("[data-expdec]").click(); await __w(200);
-    const two = { n: document.querySelector("[data-expn='clasicos']").textContent, total: tot() };
-    document.querySelector("[data-expinc]").click(); document.querySelector("[data-expinc]").click(); await __w(200);
-    const capped = document.querySelector("[data-expn='clasicos']").textContent;
-    document.querySelector("[data-expdec]").click(); await __w(200);
+    const all = { n: (document.querySelector("#expsum").innerText.match(/(\\d+) pares?/) || [])[1], total: tot(), rowOn: document.querySelector("[data-exp='clasicos']").closest(".svc").classList.contains("exp") };
+    document.querySelector("[data-exp='clasicos']").click(); await __w(200);
+    const off = { sum: document.querySelector("#expsum").innerText.trim(), total: tot() };
+    document.querySelector("[data-exp='clasicos']").click(); await __w(200);
     const hadBox0 = !!document.querySelector("#pfw_in .proofbox");
     __set("#f_method", "Transferencia"); await __w(300);
     const hasBox = !!document.querySelector("#pfw_in .proofbox"), camInput = !!document.querySelector("#pfw_in input[capture]");
@@ -204,10 +202,10 @@ try {
     const wa = decodeURIComponent((document.querySelector("#scrim a.wa") || {}).href || "");
     const sheetTxt = document.querySelector("#scrim").innerText, pdfBtn = !!document.querySelector("#rcPdf2"), addBtn = !!document.querySelector("#addPh2"); closeSheet();
     const o = orders.find(x => x.name === "Cliente Tres Pares");
-    return { dueAfter, timeAfter, todayS, sheetTxt, pdfBtn, addBtn, base, all, two, capped, hadBox0, hasBox, camInput, kb, id: o.id, num: o.num, pairs: o.expressPairs, fee: o.expressFee, total: o.total, proofs: o.proofs, wa };
+    return { dueAfter, timeAfter, todayS, sheetTxt, pdfBtn, addBtn, base, all, off, hadBox0, hasBox, camInput, kb, id: o.id, num: o.num, pairs: o.expressPairs, fee: o.expressFee, total: o.total, proofs: o.proofs, wa };
   })()`);
-  ok(xp.all.n === "3" && xp.all.total === xp.base + 3 && xp.two.n === "2" && xp.two.total === xp.base + 2 && xp.capped === "3", `express por pares: 3 pares → +$3, baja a 2 → +$2, no pasa de 3 (total $${xp.two.total})`, JSON.stringify(xp));
-  ok(xp.pairs === 2 && xp.fee === 2 && xp.total === xp.base + 2 && /entrega el MISMO DÍA — 2 Zapatos clásicos \(\+\$2\.00\)/.test(xp.wa), "el pedido guarda 2 pares express ($2) y el WhatsApp lo dice", JSON.stringify(xp));
+  ok(xp.all.n === "3" && xp.all.total === xp.base + 3 && xp.all.rowOn && xp.off.sum === "" && xp.off.total === xp.base, `casilla express frente al producto: marcada → sus 3 pares +$3; desmarcada → sin costo (total $${xp.all.total} / $${xp.off.total})`, JSON.stringify(xp));
+  ok(xp.pairs === 3 && xp.fee === 3 && xp.total === xp.base + 3 && /Servicio express: entrega el MISMO DÍA \(\+\$3\.00\)/.test(xp.wa), "el pedido guarda 3 pares express ($3) y el WhatsApp lo dice", JSON.stringify(xp));
   ok(xp.dueAfter === xp.todayS && xp.timeAfter > "00:00", `al activar express la entrega pasa a HOY (${xp.dueAfter} ${xp.timeAfter}): express es entrega el mismo día`, JSON.stringify(xp));
   ok(xp.pdfBtn && xp.addBtn && /agregar las fotos después/.test(xp.sheetTxt), "al registrar sin fotos ofrece el recibo en PDF y agregar las fotos después", xp.sheetTxt);
   ok(!xp.hadBox0 && xp.hasBox && xp.camInput && xp.kb > 0 && xp.kb < 100 && xp.proofs === 1, `el comprobante solo aparece con Transferencia, con cámara y galería; pesa ${xp.kb} KB`, JSON.stringify(xp));
@@ -248,21 +246,40 @@ try {
     const inc = [...document.querySelectorAll("[data-inc]")]; inc[0].click(); inc[0].click(); inc[4].click(); await __w(300);   // 2 zapatos clásicos + 1 gorra
     const tot = () => Math.round(parseFloat(document.querySelector("#totals .big span:last-child").textContent.replace("$", "")) * 100) / 100;
     const base = tot();
-    document.querySelector("#f_express").click(); await __w(300);
-    const rows = [...document.querySelectorAll("#expbox .expi span:first-child")].map(x => x.textContent);
-    const allOn = { c: document.querySelector("[data-expn='clasicos']").textContent, g: document.querySelector("[data-expn='gorras']").textContent, total: tot() };
-    document.querySelector("[data-expdec='gorras']").click(); await __w(200);             // gorra: sin express
-    document.querySelector("[data-expdec='clasicos']").click(); await __w(200);           // 1 de 2 zapatos express
-    const some = { c: document.querySelector("[data-expn='clasicos']").textContent, g: document.querySelector("[data-expn='gorras']").textContent, total: tot() };
+    const boxes = document.querySelectorAll(".svc [data-exp]").length;
+    document.querySelector("[data-exp='clasicos']").click(); await __w(200);
+    const c2 = { sum: document.querySelector("#expsum").innerText, total: tot() };
+    document.querySelector("[data-exp='gorras']").click(); await __w(200);
+    const all3 = { total: tot() };
+    document.querySelector("[data-exp='gorras']").click(); await __w(200);                    // la gorra no es express
+    const some = { total: tot() };
     const a = document.querySelector("#f_aviso"); if (!a.checked) a.click();
     const nb = orders.length; document.querySelector("#save").click(); await __until(() => orders.length > nb && document.querySelector("#scrim"), 15000);
     const wa = decodeURIComponent((document.querySelector("#scrim a.wa") || {}).href || ""); closeSheet();
     const o = orders.find(x => x.name === "Cliente Express Articulos");
-    return { base, rows, allOn, some, fee: o.expressFee, pairs: o.expressPairs, exp: o.items.map(i => i.key + ":" + (i.exp || 0)).join(","), total: o.total, wa, txt: itemsText(o) };
+    return { base, boxes, c2, all3, some, fee: o.expressFee, pairs: o.expressPairs, exp: o.items.map(i => i.key + ":" + (i.exp || 0)).join(","), total: o.total, wa, txt: itemsText(o) };
   })()`);
-  ok(ea.rows.length === 2 && ea.allOn.c === "2" && ea.allOn.g === "1" && ea.allOn.total === ea.base + 3, `el express aparece por artículo (${ea.rows.join(" y ")}); por defecto todos: +$3`, JSON.stringify(ea));
-  ok(ea.some.c === "1" && ea.some.g === "0" && ea.some.total === ea.base + 1 && ea.fee === 1 && ea.pairs === 1 && ea.exp === "clasicos:1,gorras:0" && ea.total === ea.base + 1, `elegir 1 de 2 zapatos y 0 gorras: +$1; el pedido guarda ${ea.exp}`, JSON.stringify(ea));
-  ok(/entrega el MISMO DÍA — 1 Zapatos clásicos \(\+\$1\.00\)/.test(ea.wa) && /\(⚡1 express\)/.test(ea.txt), "el WhatsApp detalla qué artículo es express y entrega el mismo día", ea.wa);
+  ok(ea.boxes >= 5 && ea.c2.total === ea.base + 2 && /2 pares con servicio express/.test(ea.c2.sum) && ea.all3.total === ea.base + 3 && ea.some.total === ea.base + 2, `cada producto tiene su casilla express (${ea.boxes}); zapatos (2 pares) +$2, con la gorra +$3, solo zapatos +$2`, JSON.stringify(ea));
+  ok(ea.fee === 2 && ea.pairs === 2 && ea.exp === "clasicos:2,gorras:0" && ea.total === ea.base + 2, `el pedido guarda el express solo de los zapatos: ${ea.exp}`, JSON.stringify(ea));
+  ok(/entrega el MISMO DÍA — 2 Zapatos clásicos \(\+\$2\.00\)/.test(ea.wa) && /\(⚡2 express\)/.test(ea.txt), "el WhatsApp detalla qué artículo es express y entrega el mismo día", ea.wa);
+
+  // 5c3. El costo del express se cambia en Ajustes
+  const fe = await ev(`(async () => {
+    go("ajustes"); await __w(500);
+    const hasField = !!document.querySelector("#s_ex"), shown = document.querySelector("#s_ex").value;
+    __set("#s_ex", "2,50"); await saveSettingsForm(); await __w(600);
+    const saved = settings.expressFee;
+    go("nuevo"); await __w(400);
+    __set("#f_phone", "0996663333"); __set("#f_name", "Cliente Costo Express");
+    document.querySelectorAll("[data-inc]")[0].click(); await __w(200);
+    const tot = () => Math.round(parseFloat(document.querySelector("#totals .big span:last-child").textContent.replace("$", "")) * 100) / 100;
+    const base = tot(); const label = document.querySelector("[data-exp='clasicos']").closest(".nmx").innerText;
+    document.querySelector("[data-exp='clasicos']").click(); await __w(200);
+    const after = tot(); draft = null;
+    go("ajustes"); await __w(500); __set("#s_ex", "1"); await saveSettingsForm(); await __w(600);
+    return { hasField, shown, saved, base, after, label, back: settings.expressFee };
+  })()`);
+  ok(fe.hasField && fe.shown === "1.00" && fe.saved === 2.5 && Math.round((fe.after - fe.base) * 100) === 250 && /\$2\.50/.test(fe.label) && fe.back === 1, `el costo del express se cambia en Ajustes ($1.00 → $2.50: el pedido suma $${(fe.after - fe.base).toFixed(2)} y la casilla lo dice) y se vuelve a dejar en $1`, JSON.stringify(fe));
 
   // 5d. Recibo en PDF (sin fotos y luego con fotos), tarjeta de fidelidad (6 pares = lavada gratis) y revisión de consecutivos
   const cnt = `(s => (s.match(/\\/DCTDecode/g) || []).length)`;
@@ -477,12 +494,12 @@ try {
   ok(sb.created && /^T/.test(sb.num) && /\[PRUEBA\]/.test(sb.wa) && !/wa\.me\/\d/.test(sb.wa), `puede practicar: registra un pedido de prueba (${sb.num}) y WhatsApp sale marcado [PRUEBA] y sin número del cliente`, JSON.stringify(sb));
   const sb2 = await ev(`(async () => { document.querySelector(".sbxband [data-help]").click(); await __w(300); const help = !!document.querySelector("#scrim") && /Qué probar/.test(document.querySelector("#scrim").innerText); closeSheet();
     go("nuevo"); await __w(300); __set("#f_phone", "0991113333"); __set("#f_name", "Practica Transferencia"); document.querySelectorAll("[data-inc]")[0].click(); document.querySelectorAll("[data-inc]")[0].click(); await __w(200);
-    document.querySelector("#f_express").click(); await __w(200); document.querySelector("[data-expdec]").click(); await __w(200);
+    document.querySelector("[data-exp='clasicos']").click(); await __w(200);
     __set("#f_method", "Transferencia"); await __w(300); await __attach(document.querySelector("#pfw_in input[data-pf]"), "#c0392b"); await __until(() => document.querySelector("#pfw_in .proofprev img"), 15000);
     const a = document.querySelector("#f_aviso"); if (!a.checked) a.click(); const nb = orders.length; document.querySelector("#save").click(); await __until(() => orders.length > nb && document.querySelector("#scrim"), 10000); closeSheet();
     const o = orders.find(x => x.name === "Practica Transferencia"); const loc = await rByRef(o.id);
     return { help, pairs: o.expressPairs, proofs: o.proofs, local: loc.length, cloud, demo: (orders.find(x => x.num === "T000001") || {}).expressPairs }; })()`);
-  ok(sb2.help && sb2.pairs === 1 && sb2.proofs === 1 && sb2.local === 1 && !sb2.cloud && sb2.demo === 2, "el Tester practica express por pares y comprobante, solo en su equipo; tiene guía «¿Qué probar?»", JSON.stringify(sb2));
+  ok(sb2.help && sb2.pairs === 2 && sb2.proofs === 1 && sb2.local === 1 && !sb2.cloud && sb2.demo === 2, "el Tester practica express por pares y comprobante, solo en su equipo; tiene guía «¿Qué probar?»", JSON.stringify(sb2));
   const realAfter = await (async () => { const H = { Authorization: "Bearer owner" }; const d = await (await fetch("http://127.0.0.1:8080/v1/projects/demo-shoecleaning/databases/(default)/documents/orders?pageSize=300", { headers: H })).json(); return (d.documents || []).map(x => x.fields.num.stringValue).sort().join(","); })();
   ok(!/T0000/.test(realAfter) && realAfter === realBefore, "los datos reales no cambiaron: la práctica no creó nada en la nube", realAfter);
   try { await ev(`(async () => { exitSandbox(); return true; })()`); } catch {} await w(3500); await waitApp(); await help();

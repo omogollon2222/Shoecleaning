@@ -5,6 +5,17 @@ Desarrollo: Consultecapps
 Cada cambio nuevo se agrega ARRIBA, con su fecha.
 
 
+29-11-2026  (version 20)
+------------------------
+- Servicio express con casilla FRENTE A CADA PRODUCTO: en "Nuevo pedido" cada
+  producto tiene su casilla "Express". Al marcarla, todos los pares de ese
+  producto son express (entrega el mismo dia). Abajo aparece el resumen
+  ("2 pares con servicio express +$2.00"). Reemplaza el selector de cuantos
+  pares de la version 19.
+- El COSTO del express por par se cambia en Ajustes -> "Servicio express"
+  (por defecto $1.00; minimo $0.01, maximo $100). No requiere publicar reglas.
+- Version 20.
+
 29-11-2026  (version 19)
 ------------------------
 - Servicio express POR ARTICULO: al marcar "Servicio express" aparece cada

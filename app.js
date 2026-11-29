@@ -8,7 +8,7 @@ const SBX = "sbx_";
 const LS = { getItem: k => localStorage.getItem((SANDBOX?SBX:"")+k), setItem: (k,v) => localStorage.setItem((SANDBOX?SBX:"")+k, v), removeItem: k => localStorage.removeItem((SANDBOX?SBX:"")+k) };
 const PHOTO_DB = (SANDBOX?SBX:"") + "sc_photos";
 const RECEIPT_DB = (SANDBOX?SBX:"") + "sc_receipts";
-const APP_VERSION = "20"; // se ve en el menú del usuario y en el inicio de sesión: sirve para saber si la tablet ya tiene la versión nueva
+const APP_VERSION = "21"; // se ve en el menú del usuario y en el inicio de sesión: sirve para saber si la tablet ya tiene la versión nueva
 const RECEIPT_DAYS = 90; // comprobantes de transferencia: se guardan 90 días en la nube y en este equipo
 function clearSandbox(){ try{ Object.keys(localStorage).filter(k => k.startsWith(SBX)).forEach(k => localStorage.removeItem(k)); indexedDB.deleteDatabase(SBX + "sc_photos"); indexedDB.deleteDatabase(SBX + "sc_receipts"); }catch(e){} }
 try{ if(!SANDBOX && Object.keys(localStorage).some(k => k.startsWith(SBX))) clearSandbox(); }catch(e){}
@@ -942,9 +942,10 @@ function viewNew(){
   settings.services.forEach(s => {
     const ex = !!(draft.expressBy && draft.expressBy[s.key]);
     svc += `<div class="svc ${draft.qty[s.key]>0?"on":""} ${ex?"exp":""}">
-      <label class="nmx"><input type="checkbox" data-exp="${s.key}" ${ex?"checked":""} aria-label="Servicio express para ${esc(s.label)}"><span><span class="nm">${esc(s.label)}</span><small class="exps">⚡ Express +${money(expFee())}</small></span></label>
+      <div class="nm">${esc(s.label)}</div>
       <div class="step"><button type="button" data-dec="${s.key}" aria-label="Quitar ${esc(s.label)}">−</button><span id="q_${s.key}">${draft.qty[s.key]}</span><button type="button" data-inc="${s.key}" aria-label="Agregar ${esc(s.label)}">+</button></div>
       <input class="price" type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off" data-price="${s.key}" value="${esc(draft.price[s.key])}" aria-label="Precio ${esc(s.label)}">
+      <label class="expc"><input type="checkbox" data-exp="${s.key}" ${ex?"checked":""} aria-label="Servicio express para ${esc(s.label)}"><small class="exps">⚡ +${money(expFee())}</small></label>
     </div>`;
   });
   return `${me && me.role==="recepcion"?consultBtn():""}<h2 style="font-size:1.4rem;margin-bottom:4px">Nuevo pedido</h2>

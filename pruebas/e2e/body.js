@@ -180,7 +180,7 @@ try {
     __set("#f_phone", "0996663333"); __set("#f_name", "Cliente Costo Express");
     document.querySelectorAll("[data-inc]")[0].click(); await __w(200);
     const tot = () => Math.round(parseFloat(document.querySelector("#totals .big span:last-child").textContent.replace("$", "")) * 100) / 100;
-    const base = tot(); const label = document.querySelector("[data-exp='clasicos']").closest(".nmx").innerText;
+    const base = tot(); const label = document.querySelector("[data-exp='clasicos']").closest(".expc").innerText;
     document.querySelector("[data-exp='clasicos']").click(); await __w(200);
     const after = tot(); draft = null;
     go("ajustes"); await __w(500); __set("#s_ex", "1"); await saveSettingsForm(); await __w(600);

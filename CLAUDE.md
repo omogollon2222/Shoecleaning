@@ -41,7 +41,7 @@ Si se agrega un script o dominio externo, actualizar la CSP de `.htaccess` o el 
 - **Operaciones: RETIRADO el 22-nov-2026.** Recepción y administración reciben, pasan a producción y marcan listo (pestaña **Taller**). Un perfil con rol `operaciones` no tiene acceso (reglas: `active()` exige rol admin o recepcion; la app lo saca con un aviso).
 
 ## v20 (29-nov-2026)
-- **Express por producto:** casilla `data-exp="<key>"` frente a cada producto en «Nuevo pedido»; marcada = todos los pares de ese producto (`draft.expressBy = {key:true}`; `calc()` deriva `expressBy` en conteos y `expressN`). Se guarda `items[].exp`, `expressFee`, `expressPairs`. Resumen en `#expsum`. La primera casilla pasa la entrega a hoy.
+- **Express por producto:** casilla `data-exp="<key>"` al final de cada fila (Artículo, Cantidad, Precio, Express) en «Nuevo pedido»; marcada = todos los pares de ese producto (`draft.expressBy = {key:true}`; `calc()` deriva `expressBy` en conteos y `expressN`). Se guarda `items[].exp`, `expressFee`, `expressPairs`. Resumen en `#expsum`. La primera casilla pasa la entrega a hoy.
 - **Costo en Ajustes:** `settings.expressFee` (por par, 0.01–100, por defecto 1), `expFee()`; campo `#s_ex`. Sin cambios en `firestore.rules` (el administrador ya escribe `config/settings`).
 - e2e: 66 pasos (Chrome/Edge), 58 (Firefox).
 

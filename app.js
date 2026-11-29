@@ -8,7 +8,7 @@ const SBX = "sbx_";
 const LS = { getItem: k => localStorage.getItem((SANDBOX?SBX:"")+k), setItem: (k,v) => localStorage.setItem((SANDBOX?SBX:"")+k, v), removeItem: k => localStorage.removeItem((SANDBOX?SBX:"")+k) };
 const PHOTO_DB = (SANDBOX?SBX:"") + "sc_photos";
 const RECEIPT_DB = (SANDBOX?SBX:"") + "sc_receipts";
-const APP_VERSION = "21"; // se ve en el menú del usuario y en el inicio de sesión: sirve para saber si la tablet ya tiene la versión nueva
+const APP_VERSION = "22"; // se ve en el menú del usuario y en el inicio de sesión: sirve para saber si la tablet ya tiene la versión nueva
 const RECEIPT_DAYS = 90; // comprobantes de transferencia: se guardan 90 días en la nube y en este equipo
 function clearSandbox(){ try{ Object.keys(localStorage).filter(k => k.startsWith(SBX)).forEach(k => localStorage.removeItem(k)); indexedDB.deleteDatabase(SBX + "sc_photos"); indexedDB.deleteDatabase(SBX + "sc_receipts"); }catch(e){} }
 try{ if(!SANDBOX && Object.keys(localStorage).some(k => k.startsWith(SBX))) clearSandbox(); }catch(e){}
@@ -955,7 +955,7 @@ function viewNew(){
   <div class="field"><label for="f_name">Nombre del cliente</label><input class="input" id="f_name" autocomplete="off" placeholder="Nombre y apellido" value="${esc(draft.name)}"></div>
   <div id="reward">${rewardHTML(c)}</div>
   <div class="lbl">Artículos</div>
-  <div class="panel">${svc}</div>
+  <div class="panel"><div class="svhead" aria-hidden="true"><span>Artículo</span><span>Cantidad</span><span>Precio</span><span>Express</span></div>${svc}</div>
   <div class="expsum" id="expsum">${expressSumHTML(c)}</div>
   <div class="lbl">Entrega estimada</div>
   <div class="two">

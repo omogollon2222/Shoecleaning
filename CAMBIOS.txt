@@ -5,6 +5,12 @@ Desarrollo: Consultecapps
 Cada cambio nuevo se agrega ARRIBA, con su fecha.
 
 
+29-11-2026  (version 22)
+------------------------
+- Nuevo pedido: encabezado sobre la lista de articulos (Articulo, Cantidad,
+  Precio, Express) para identificar cada columna.
+- Version 22.
+
 29-11-2026  (version 21)
 ------------------------
 - Nuevo pedido: la casilla Express pasa al final de cada fila. Orden de izquierda

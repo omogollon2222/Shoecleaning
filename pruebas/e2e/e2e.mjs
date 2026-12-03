@@ -273,13 +273,32 @@ try {
     __set("#f_phone", "0996663333"); __set("#f_name", "Cliente Costo Express");
     document.querySelectorAll("[data-inc]")[0].click(); await __w(200);
     const tot = () => Math.round(parseFloat(document.querySelector("#totals .big span:last-child").textContent.replace("$", "")) * 100) / 100;
-    const base = tot(); const label = document.querySelector("[data-exp='clasicos']").closest(".nmx").innerText;
+    const base = tot(); const label = document.querySelector("[data-exp='clasicos']").closest(".expc").innerText;
     document.querySelector("[data-exp='clasicos']").click(); await __w(200);
     const after = tot(); draft = null;
     go("ajustes"); await __w(500); __set("#s_ex", "1"); await saveSettingsForm(); await __w(600);
     return { hasField, shown, saved, base, after, label, back: settings.expressFee };
   })()`);
   ok(fe.hasField && fe.shown === "1.00" && fe.saved === 2.5 && Math.round((fe.after - fe.base) * 100) === 250 && /\$2\.50/.test(fe.label) && fe.back === 1, `el costo del express se cambia en Ajustes ($1.00 → $2.50: el pedido suma $${(fe.after - fe.base).toFixed(2)} y la casilla lo dice) y se vuelve a dejar en $1`, JSON.stringify(fe));
+
+  // 5c4. Editar un pedido ya registrado: datos del cliente y fotos que faltan
+  const ed = await ev(`(async () => {
+    filter = "recibido"; go("pedidos"); await __w(500);
+    const o0 = orders.find(x => x.name === "Cliente Express Articulos"); const id = o0.id, ph0 = (o0.photos || {}).recepcion || 0;
+    const hasBtn = !!document.querySelector("[data-edit='" + id + "']");
+    editSheet(id); await __w(400);
+    const fields = ["#e_name", "#e_phone", "#e_notes", "#e_save", "#phbox"].every(s => !!document.querySelector(s));
+    __set("#e_name", "Cliente Editado"); __set("#e_phone", "0997770000"); __set("#e_notes", "Cordones extra");
+    await __attach(document.querySelector("#phbox input[data-addph]"), "#16a085"); await __until(() => ((orders.find(x => x.id === id).photos || {}).recepcion || 0) > ph0, 15000);
+    document.querySelector("#e_save").click(); await __w(600);
+    const o1 = orders.find(x => x.id === id);
+    editSheet(id); await __w(300); __set("#e_phone", "12"); document.querySelector("#e_save").click(); await __w(300);
+    const badPhone = !!document.querySelector("#e_save") && /teléfono válido/.test(document.body.innerText); closeSheet();
+    return { hasBtn, fields, name: o1.name, phone: o1.phone, key: o1.phoneKey, notes: o1.notes, ph0, ph1: (o1.photos || {}).recepcion, total: o1.total, badPhone, srv: (await ordersCol.doc(id).get({ source: "server" })).data().name };
+  })()`);
+  ok(ed.hasBtn && ed.fields, "cada pedido tiene el botón Editar y su hoja pide nombre, teléfono, notas y fotos", JSON.stringify(ed));
+  ok(ed.name === "Cliente Editado" && ed.phone === "0997770000" && ed.key === "0997770000" && ed.notes === "Cordones extra" && ed.srv === "Cliente Editado" && ed.total > 0, "editar corrige nombre, teléfono y notas (se guarda también en la nube) sin tocar el total", JSON.stringify(ed));
+  ok(ed.ph1 === ed.ph0 + 1 && ed.badPhone, `desde Editar se agrega la foto que faltaba (${ed.ph0} → ${ed.ph1}) y no deja guardar un teléfono inválido`, JSON.stringify(ed));
 
   // 5d. Recibo en PDF (sin fotos y luego con fotos), tarjeta de fidelidad (6 pares = lavada gratis) y revisión de consecutivos
   const cnt = `(s => (s.match(/\\/DCTDecode/g) || []).length)`;

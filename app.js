@@ -8,7 +8,7 @@ const SBX = "sbx_";
 const LS = { getItem: k => localStorage.getItem((SANDBOX?SBX:"")+k), setItem: (k,v) => localStorage.setItem((SANDBOX?SBX:"")+k, v), removeItem: k => localStorage.removeItem((SANDBOX?SBX:"")+k) };
 const PHOTO_DB = (SANDBOX?SBX:"") + "sc_photos";
 const RECEIPT_DB = (SANDBOX?SBX:"") + "sc_receipts";
-const APP_VERSION = "23"; // se ve en el menú del usuario y en el inicio de sesión: sirve para saber si la tablet ya tiene la versión nueva
+const APP_VERSION = "24"; // se ve en el menú del usuario y en el inicio de sesión: sirve para saber si la tablet ya tiene la versión nueva
 const RECEIPT_DAYS = 90; // comprobantes de transferencia: se guardan 90 días en la nube y en este equipo
 function clearSandbox(){ try{ Object.keys(localStorage).filter(k => k.startsWith(SBX)).forEach(k => localStorage.removeItem(k)); indexedDB.deleteDatabase(SBX + "sc_photos"); indexedDB.deleteDatabase(SBX + "sc_receipts"); }catch(e){} }
 try{ if(!SANDBOX && Object.keys(localStorage).some(k => k.startsWith(SBX))) clearSandbox(); }catch(e){}
@@ -826,9 +826,41 @@ function ticketHTML(o){
     </div>
     ${o.status!=="entregado"?`<div class="actions">
       <button class="btn ${o.status==="listo"?"ok":""}" data-adv="${esc(o.id)}">${st.btn}</button>
+      ${canEditOrder(o)?`<button class="btn ghost" style="flex:0 0 auto;padding:10px 14px" data-edit="${esc(o.id)}" aria-label="Editar datos y fotos del pedido ${esc(o.num)}" title="Editar datos y fotos">✏️ Editar</button>`:""}
       <a class="btn wa icon" href="${esc(waLink(o.phone, msgFor(o)))}" target="_blank" rel="noopener" data-wa="${esc(o.id)}" aria-label="WhatsApp a ${esc(o.name)}">${svgWA}</a>
-    </div>`:""}
+    </div>`:canEditOrder(o)?`<div class="actions"><button class="btn ghost" data-edit="${esc(o.id)}">✏️ Editar datos y fotos</button></div>`:""}
   </article>`;
+}
+
+// Editar un pedido ya registrado: nombre, teléfono y notas del cliente, y agregar las fotos que falten.
+// Recepción edita los pedidos que no se han entregado; el administrador, todos. El total y los artículos no se tocan aquí.
+const canEditOrder = o => !isOps() && (isAdmin() || o.status !== "entregado");
+function editSheet(id){
+  const o = orders.find(x => x.id===id); if(!o || !canEditOrder(o)) return;
+  openSheet(`<div class="row" style="justify-content:space-between"><span class="num">N° ${esc(numTxt(o))}</span><span class="small muted">${esc(itemsText(o))}</span></div>
+    <h2 style="margin:10px 0 12px">Editar pedido</h2>
+    <div class="field"><label for="e_name">Nombre del cliente</label><input class="input" id="e_name" autocomplete="off" value="${esc(o.name)}"></div>
+    <div class="field"><label for="e_phone">Teléfono (WhatsApp)</label><input class="input" id="e_phone" type="tel" inputmode="tel" autocomplete="off" value="${esc(o.phone)}"></div>
+    <p class="small muted" style="margin:-6px 0 12px">Si cambias el teléfono, el pedido pasa a la tarjeta de fidelidad del nuevo número.</p>
+    <div class="field"><label for="e_notes">Notas</label><textarea class="input" id="e_notes" rows="2" maxlength="2000">${esc(o.notes||"")}</textarea></div>
+    <span class="lbl" style="margin-top:8px">Fotos · agrega las que falten</span>
+    <div id="phbox" class="small muted">${photoCount(o)?"Cargando fotos…":"Sin fotos."}</div>
+    <div class="stack">
+      <button class="btn block" id="e_save">Guardar cambios</button>
+      <button class="btn ghost block" data-close>Cerrar</button>
+    </div>`);
+  renderPhotoPanel(o);
+  $("#e_save").onclick = async () => {
+    const name = $("#e_name").value.trim(), phone = $("#e_phone").value.trim(), notes = $("#e_notes").value.trim();
+    if(!name){ toast("Escribe el nombre del cliente"); $("#e_name").focus(); return; }
+    if(digits(phone).length < 7){ toast("Escribe un teléfono válido"); $("#e_phone").focus(); return; }
+    const cur = orders.find(x => x.id===id) || o, patch = {};
+    if(name !== cur.name) patch.name = name.slice(0, 120);
+    if(phone !== cur.phone){ patch.phone = phone.slice(0, 30); patch.phoneKey = phoneKey(phone); }
+    if(notes !== (cur.notes||"")) patch.notes = notes.slice(0, 2000);
+    if(Object.keys(patch).length) await patchOrder(id, patch);
+    closeSheet(); render(); toast(Object.keys(patch).length ? "Pedido actualizado" : "Sin cambios");
+  };
 }
 
 function progressHTML(o){
@@ -1169,6 +1201,7 @@ function orderSheet(id){
     <span class="lbl" style="margin-top:16px">Estado</span>
     ${o.status==="entregado" && !isAdmin() ? `<p class="small muted" style="margin:0">Entregado. Solo el administrador puede deshacer una entrega.</p>` : `<div class="stwrap" role="group" id="stSeg">${FLOW.map(k=>`<button type="button" data-st="${k}" aria-pressed="${o.status===k}">${ST[k].ic} ${ST[k].l.replace(" para entregar","")}</button>`).join("")}</div>`}
     <div class="stack">
+      ${canEditOrder(o)?`<button class="btn ghost block" id="editOrd">✏️ Editar datos del cliente y fotos</button>`:""}
       <button class="btn ghost block" id="rcPdf">🧾 Recibo en PDF (con las fotos que tenga)</button>
       <a class="btn wa block" href="${esc(waLink(o.phone,msgFor(o)))}" target="_blank" rel="noopener">${svgWA} ${o.status==="listo"?"Avisar que está listo":PROC.includes(o.status)?"Enviar estado al cliente":"Enviar comprobante"}</a>
       ${isAdmin()?`<button class="btn danger block" id="del">Eliminar pedido</button>`:""}
@@ -1177,6 +1210,7 @@ function orderSheet(id){
   renderPhotoPanel(o); renderProofs(o);
   if($("#rcPdf")) $("#rcPdf").onclick = () => shareRecibo(orders.find(x => x.id===o.id) || o);
   if($("#fixNum")) $("#fixNum").onclick = () => fixNumber(o);
+  if($("#editOrd")) $("#editOrd").onclick = () => editSheet(o.id);
   if($("#stSeg")) $("#stSeg").querySelectorAll("[data-st]").forEach(b => b.onclick = async () => {
     if(busy.has(o.id)) return; busy.add(o.id); setTimeout(()=>busy.delete(o.id), 350);
     const k = b.dataset.st; const patch = {status:k};
@@ -1491,6 +1525,7 @@ function bind(){
   v.querySelectorAll("[data-go]").forEach(b => b.onclick = () => go(b.dataset.go));
   v.querySelectorAll("[data-filter]").forEach(b => b.onclick = () => { filter = b.dataset.filter; render(); });
   v.querySelectorAll("[data-adv]").forEach(b => b.onclick = () => advance(b.dataset.adv));
+  v.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => editSheet(b.dataset.edit));
   v.querySelectorAll("[data-wa]").forEach(a => a.addEventListener("click", () => { markNotified(a.dataset.wa); }));
   v.querySelectorAll("[data-open]").forEach(b => { b.onclick = () => orderSheet(b.dataset.open); b.onkeydown = e => { if(e.key==="Enter"||e.key===" "){ e.preventDefault(); orderSheet(b.dataset.open); } }; });
   const qi = $("#q"); if(qi) qi.oninput = e => { q = e.target.value; const pos = e.target.selectionStart; render(); const n = $("#q"); n.focus(); n.setSelectionRange(pos,pos); };

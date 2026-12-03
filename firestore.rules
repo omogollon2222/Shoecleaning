@@ -122,6 +122,10 @@ service cloud.firestore {
           || (isRecep()
               && resource.data.status == 'entregado'
               && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['photos', 'notifiedStatus', 'notifiedAt', 'proofs']))
+          // Recepción corrige los datos del cliente (nombre, teléfono, notas) mientras el pedido no se haya entregado
+          || (isRecep()
+              && resource.data.status != 'entregado'
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'phone', 'phoneKey', 'notes']))
           // Recepción pone el consecutivo a un pedido registrado sin internet (PEND-…), tomando el número en la misma operación
           || (isRecep()
               && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['num'])

@@ -5,6 +5,18 @@ Desarrollo: Consultecapps
 Cada cambio nuevo se agrega ARRIBA, con su fecha.
 
 
+03-12-2026  (version 24)
+------------------------
+- Boton EDITAR en cada pedido (lapiz en la tarjeta y en la ficha): permite
+  corregir el nombre, el telefono y las notas del cliente y AGREGAR las fotos
+  que falten (camara o galeria), sin cambiar el total ni los articulos.
+  Recepcion edita los pedidos que aun no se entregan; el administrador, todos.
+  Si se cambia el telefono, el pedido pasa a la tarjeta de fidelidad del nuevo
+  numero.
+- REQUIERE publicar las reglas de Firebase otra vez (permiso de recepcion para
+  corregir nombre, telefono y notas; tambien sube el limite del express).
+- Version 24.
+
 29-11-2026  (version 23)
 ------------------------
 - Revision de codigo del express:

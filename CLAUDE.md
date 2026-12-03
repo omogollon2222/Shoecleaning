@@ -40,6 +40,10 @@ Si se agrega un script o dominio externo, actualizar la CSP de `.htaccess` o el 
 - **Recepción:** registrar pedidos y cobrar, fotos de recepción y entrega, entregas, buscar por N°, celular o nombre.
 - **Operaciones: RETIRADO el 22-nov-2026.** Recepción y administración reciben, pasan a producción y marcan listo (pestaña **Taller**). Un perfil con rol `operaciones` no tiene acceso (reglas: `active()` exige rol admin o recepcion; la app lo saca con un aviso).
 
+## v24 (3-dic-2026)
+- **Editar pedido:** botón `data-edit` en la tarjeta (`ticketHTML`) y `#editOrd` en la ficha; `editSheet(id)` edita `name`, `phone` (+`phoneKey`) y `notes` y reutiliza `renderPhotoPanel` para agregar fotos que falten. `canEditOrder(o)`: administrador siempre; recepción solo si no está entregado. Reglas: rama nueva de recepción con `hasOnly(['name','phone','phoneKey','notes'])` (hay que publicarlas). Prueba en modo Tester: `pruebas/e2e` paso 5c4.
+- Reglas v23: `expressFee < 100000`.
+
 ## v20 (29-nov-2026)
 - **Express por producto:** casilla `data-exp="<key>"` al final de cada fila (Artículo, Cantidad, Precio, Express) en «Nuevo pedido»; marcada = todos los pares de ese producto (`draft.expressBy = {key:true}`; `calc()` deriva `expressBy` en conteos y `expressN`). Se guarda `items[].exp`, `expressFee`, `expressPairs`. Resumen en `#expsum`. La primera casilla pasa la entrega a hoy.
 - **Costo en Ajustes:** `settings.expressFee` (por par, 0.01–100, por defecto 1), `expFee()`; campo `#s_ex`. Sin cambios en `firestore.rules` (el administrador ya escribe `config/settings`).

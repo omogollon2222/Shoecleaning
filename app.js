@@ -8,7 +8,7 @@ const SBX = "sbx_";
 const LS = { getItem: k => localStorage.getItem((SANDBOX?SBX:"")+k), setItem: (k,v) => localStorage.setItem((SANDBOX?SBX:"")+k, v), removeItem: k => localStorage.removeItem((SANDBOX?SBX:"")+k) };
 const PHOTO_DB = (SANDBOX?SBX:"") + "sc_photos";
 const RECEIPT_DB = (SANDBOX?SBX:"") + "sc_receipts";
-const APP_VERSION = "24"; // se ve en el menú del usuario y en el inicio de sesión: sirve para saber si la tablet ya tiene la versión nueva
+const APP_VERSION = "25"; // se ve en el menú del usuario y en el inicio de sesión: sirve para saber si la tablet ya tiene la versión nueva
 const RECEIPT_DAYS = 90; // comprobantes de transferencia: se guardan 90 días en la nube y en este equipo
 function clearSandbox(){ try{ Object.keys(localStorage).filter(k => k.startsWith(SBX)).forEach(k => localStorage.removeItem(k)); indexedDB.deleteDatabase(SBX + "sc_photos"); indexedDB.deleteDatabase(SBX + "sc_receipts"); }catch(e){} }
 try{ if(!SANDBOX && Object.keys(localStorage).some(k => k.startsWith(SBX))) clearSandbox(); }catch(e){}
@@ -870,13 +870,20 @@ function progressHTML(o){
 }
 
 /* ---------- Vista: Nuevo pedido ---------- */
-// Copia del pedido a medio llenar (solo en esta pestaña; se borra al registrar, descartar o cerrar sesión)
-function keepDraft(){ try{ if(draft && me) sessionStorage.setItem("sc_draft", JSON.stringify({u:me.u, at:Date.now(), draft, ph:pendingPhotos.recepcion, pf:pendingProof.in})); }catch(e){} }
-function dropDraft(){ try{ sessionStorage.removeItem("sc_draft"); }catch(e){} }
+// Copia del pedido a medio llenar. Va en localStorage (no en sessionStorage): si la tablet cierra la app por falta de memoria
+// al abrir la cámara, el pedido se recupera. Caduca a la hora; se borra al registrar, descartar o cerrar sesión.
+const draftHasData = () => !!draft && !!(draft.name || draft.phone || Object.values(draft.qty||{}).some(n => n > 0));
+function keepDraft(){
+  if(!me || !draftHasData()) return;
+  const base = {u:me.u, at:Date.now(), draft};
+  try{ LS.setItem("sc_draft", JSON.stringify(Object.assign({}, base, {ph:pendingPhotos.recepcion, pf:pendingProof.in}))); }
+  catch(e){ try{ LS.setItem("sc_draft", JSON.stringify(base)); }catch(e2){} } // sin cupo para las fotos: guarda al menos los datos
+}
+function dropDraft(){ try{ LS.removeItem("sc_draft"); sessionStorage.removeItem("sc_draft"); }catch(e){} }
 let draftTried = false;
 function restoreDraft(){
   if(draftTried || !me) return; draftTried = true;
-  try{ const k = JSON.parse(sessionStorage.getItem("sc_draft")||"null");
+  try{ const k = JSON.parse(LS.getItem("sc_draft")||"null"); if(k && !(k.u===me.u && Date.now()-k.at < 60*60000)) dropDraft(); // de otro usuario o vencido: se borra
     if(k && k.u===me.u && Date.now()-k.at < 60*60000){ const base = draft; draft = Object.assign({}, base, k.draft, {qty:Object.assign({}, base.qty, k.draft.qty), price:Object.assign({}, base.price, k.draft.price)}); pendingPhotos.recepcion = k.ph || {}; pendingProof.in = k.pf || null; toast("Recuperamos el pedido que estabas llenando"); } }catch(e){}
 }
 function newDraft(){
@@ -1631,24 +1638,32 @@ function encodeCanvas(cv, q){
   return cv.toDataURL("image/jpeg", q);
 }
 function drawScaled(img, maxpx){
-  const k = Math.min(1, maxpx / Math.max(img.naturalWidth, img.naturalHeight));
-  const w = Math.max(1, Math.round(img.naturalWidth*k)), h = Math.max(1, Math.round(img.naturalHeight*k));
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height; // Image o ImageBitmap
+  const k = Math.min(1, maxpx / Math.max(iw, ih));
+  const w = Math.max(1, Math.round(iw*k)), h = Math.max(1, Math.round(ih*k));
   const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
   const cx = cv.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0,0,w,h); cx.drawImage(img, 0, 0, w, h);
   return cv;
 }
+// Decodifica con createImageBitmap (fuera del hilo principal, respeta la orientación) y, si el navegador no lo tiene, con <img>.
+const tick = () => new Promise(r => setTimeout(r, 0)); // deja respirar a la pantalla entre pasos pesados (tablets de 4 GB)
+async function decodeFile(file){
+  if(window.createImageBitmap){ try{ return await createImageBitmap(file, {imageOrientation:"from-image"}); }catch(e){} }
+  return await new Promise((res, rej) => { const u = URL.createObjectURL(file); const i = new Image(); i.onload = () => { URL.revokeObjectURL(u); res(i); }; i.onerror = () => { URL.revokeObjectURL(u); rej(new Error("img")); }; i.src = u; });
+}
+const freeImg = img => { try{ if(img && img.close) img.close(); else if(img) img.src = ""; }catch(e){} };
 async function compressImage(file){
   if(!file || !/^image\//.test(file.type || "")) throw new Error("tipo");
   if(file.size > PHOTO_IN_MAX) throw new Error("grande");
-  const img = await new Promise((res, rej) => { const u = URL.createObjectURL(file); const i = new Image(); i.onload = () => { URL.revokeObjectURL(u); res(i); }; i.onerror = () => { URL.revokeObjectURL(u); rej(new Error("img")); }; i.src = u; });
+  const img = await decodeFile(file);
   const cv = drawScaled(img, 720);
   let q = 0.6, data = encodeCanvas(cv, q);
-  while(data.length > 80000 && q > 0.3){ q -= 0.08; data = encodeCanvas(cv, q); }
+  while(data.length > 80000 && q > 0.3){ q -= 0.08; await tick(); data = encodeCanvas(cv, q); }
   cv.width = cv.height = 0; // libera la memoria del lienzo enseguida (Safari en iPhone la retiene)
   const tc = drawScaled(img, 160);
   let tq = 0.55, thumb = encodeCanvas(tc, tq);
   while(thumb.length > 14000 && tq > 0.25){ tq -= 0.1; thumb = encodeCanvas(tc, tq); }
-  tc.width = tc.height = 0; img.src = "";
+  tc.width = tc.height = 0; freeImg(img);
   if(data.length > 150000 || thumb.length > 19000) throw new Error("grande");
   return {data, thumb};
 }
@@ -1779,12 +1794,12 @@ async function renderPhotoPanel(o, opts = {}){
 async function compressReceipt(file){
   if(!file || !/^image\//.test(file.type || "")) throw new Error("tipo");
   if(file.size > PHOTO_IN_MAX) throw new Error("grande");
-  const img = await new Promise((res, rej) => { const u = URL.createObjectURL(file); const i = new Image(); i.onload = () => { URL.revokeObjectURL(u); res(i); }; i.onerror = () => { URL.revokeObjectURL(u); rej(new Error("img")); }; i.src = u; });
+  const img = await decodeFile(file);
   let cv = drawScaled(img, 1000), q = 0.62, data = encodeCanvas(cv, q); // 1000 px: se lee el texto del comprobante
-  while(data.length > 70000 && q > 0.3){ q -= 0.07; data = encodeCanvas(cv, q); }
+  while(data.length > 70000 && q > 0.3){ q -= 0.1; await tick(); data = encodeCanvas(cv, q); }
   cv.width = cv.height = 0;
   if(data.length > 70000){ cv = drawScaled(img, 800); data = encodeCanvas(cv, 0.5); cv.width = cv.height = 0; }
-  img.src = "";
+  freeImg(img);
   if(data.length > 110000) throw new Error("grande");
   return data;
 }
@@ -2002,6 +2017,58 @@ function bindPicker(stage, units, refs){
   });
   root.querySelectorAll("[data-rmph]").forEach(b => b.onclick = () => { delete pendingPhotos[stage][b.dataset.rmph]; redo(); });
 }
+
+/* ---------- Cámara dentro de la app (v25) ---------- */
+// Al tocar «Cámara» se abre la cámara AQUÍ (getUserMedia) en vez de la app de cámara del sistema. Así la app no pasa a
+// segundo plano: en tablets de 4 GB (Redmi Pad 2) Android la cerraba y la foto se perdía. La foto sale al mismo flujo de
+// siempre (se entrega al input para que corran sus controladores y la compresión). Sin permiso o sin soporte, se usa la
+// cámara del sistema como antes. «Galería» no cambia.
+let liveCamBad = false, liveCamOpen = false;
+const liveCamOK = () => !liveCamBad && !liveCamOpen && window.isSecureContext && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) && !!window.DataTransfer && !!window.File;
+function openLiveCam(){
+  return new Promise(async resolve => {
+    let stream;
+    try{ stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}, width:{ideal:1920}, height:{ideal:1080}}, audio:false}); }
+    catch(err){ liveCamBad = true; toast("No se pudo abrir la cámara dentro de la app. Permite la cámara o usa «Galería». Al tocar «Cámara» otra vez se usará la del sistema."); return resolve(null); }
+    const box = document.createElement("div"); box.setAttribute("role","dialog"); box.setAttribute("aria-label","Cámara");
+    box.style.cssText = "position:fixed;top:0;left:0;right:0;bottom:0;z-index:99999;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:10px;box-sizing:border-box";
+    const video = document.createElement("video"); video.setAttribute("playsinline",""); video.muted = true; video.autoplay = true; video.srcObject = stream;
+    video.style.cssText = "max-width:100%;max-height:calc(100% - 100px);background:#111;border-radius:10px";
+    const row = document.createElement("div"); row.style.cssText = "display:flex;gap:14px;align-items:center";
+    const shot = document.createElement("button"); shot.type = "button"; shot.textContent = "📷 Tomar foto"; shot.setAttribute("aria-label","Tomar foto");
+    shot.style.cssText = "padding:16px 30px;font-size:19px;font-weight:700;border:0;border-radius:14px;background:#2e7d32;color:#fff;min-height:56px";
+    const no = document.createElement("button"); no.type = "button"; no.textContent = "Cancelar"; no.setAttribute("aria-label","Cancelar");
+    no.style.cssText = "padding:16px 24px;font-size:17px;border:0;border-radius:14px;background:#444;color:#fff;min-height:56px";
+    row.appendChild(shot); row.appendChild(no); box.appendChild(video); box.appendChild(row); document.body.appendChild(box);
+    let done = false;
+    const close = file => {
+      if(done) return; done = true; liveCamOpen = false;
+      document.removeEventListener("visibilitychange", onHide); document.removeEventListener("keydown", onKey);
+      try{ stream.getTracks().forEach(t => t.stop()); }catch(e){} video.srcObject = null; box.remove(); resolve(file);
+    };
+    const onHide = () => { if(document.hidden) close(null); }, onKey = e => { if(e.key==="Escape") close(null); };
+    document.addEventListener("visibilitychange", onHide); document.addEventListener("keydown", onKey);
+    no.onclick = () => close(null);
+    shot.onclick = () => {
+      shot.disabled = true; const vw = video.videoWidth, vh = video.videoHeight; if(!vw || !vh) return close(null);
+      const cv = document.createElement("canvas"); cv.width = vw; cv.height = vh; cv.getContext("2d").drawImage(video, 0, 0, vw, vh);
+      cv.toBlob(b => { cv.width = cv.height = 0; close(b ? new File([b], "foto.jpg", {type:"image/jpeg"}) : null); }, "image/jpeg", 0.9);
+    };
+    liveCamOpen = true; try{ await video.play(); }catch(e){}
+  });
+}
+document.addEventListener("click", e => {
+  const lab = e.target && e.target.closest ? e.target.closest("label") : null; if(!lab) return;
+  const inp = lab.querySelector('input[type="file"][capture]'); if(!inp || !liveCamOK()) return;
+  e.preventDefault(); if(view==="nuevo") keepDraft();
+  openLiveCam().then(file => {
+    if(!file) return;
+    const dt = new DataTransfer(); dt.items.add(file); inp.files = dt.files; inp.dispatchEvent(new Event("change", {bubbles:true}));
+  }).catch(() => {});
+});
+// Si la app pasa a segundo plano (por ejemplo al abrir la cámara del sistema) se guarda el pedido que se está llenando.
+document.addEventListener("visibilitychange", () => { if(document.hidden && view==="nuevo") keepDraft(); });
+window.addEventListener("pagehide", () => { if(view==="nuevo") keepDraft(); });
 
 /* ---------- Personal: ingresos y presencia ---------- */
 function devName(){ const ua = navigator.userAgent; return /Android/i.test(ua) ? "Android" : /iPhone|iPad/i.test(ua) ? "iPhone" : /Windows/i.test(ua) ? "Windows" : /Mac/i.test(ua) ? "Mac" : "Otro"; }

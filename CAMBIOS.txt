@@ -5,6 +5,28 @@ Desarrollo: Consultecapps
 Cada cambio nuevo se agrega ARRIBA, con su fecha.
 
 
+13-12-2026  (version 25)
+------------------------
+- CORRECCION: la tablet Redmi Pad 2 (4 GB de RAM, Android 16 / HyperOS 3) se ponia
+  lenta y sacaba de la app al tomar la foto del comprobante de transferencia y
+  las fotos de los zapatos. Causas y arreglos:
+  * La camara del sistema sacaba la app a segundo plano y Android la cerraba. Ahora
+    el boton "Camara" abre la camara DENTRO de la app (boton "Tomar foto" /
+    "Cancelar"). Si no hay permiso o soporte, usa la camara del sistema como antes.
+    "Galeria" no cambia.
+  * El pedido a medio llenar se guardaba en sessionStorage, que se pierde cuando
+    Android cierra la app. Ahora va en localStorage, se guarda tambien al pasar la
+    app a segundo plano y se recupera al volver (caduca a la hora; se borra al
+    registrar, descartar o cerrar sesion).
+  * La compresion de fotos y comprobantes decodificaba la foto completa y codificaba
+    WebP varias veces seguidas bloqueando la pantalla: ahora decodifica con
+    createImageBitmap (respeta la orientacion), hace menos pasadas y cede el hilo
+    entre pasos.
+- Sin cambios en las reglas de Firebase (no hay que publicarlas).
+- La camara usa resolucion hasta 1920x1080 (mejor lectura del comprobante); la foto
+  se guarda igual de liviana (720 px / 1000 px en comprobantes).
+- Version 25.
+
 03-12-2026  (version 24)
 ------------------------
 - Boton EDITAR en cada pedido (lapiz en la tarjeta y en la ficha): permite

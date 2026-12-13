@@ -40,6 +40,12 @@ Si se agrega un script o dominio externo, actualizar la CSP de `.htaccess` o el 
 - **Recepción:** registrar pedidos y cobrar, fotos de recepción y entrega, entregas, buscar por N°, celular o nombre.
 - **Operaciones: RETIRADO el 22-nov-2026.** Recepción y administración reciben, pasan a producción y marcan listo (pestaña **Taller**). Un perfil con rol `operaciones` no tiene acceso (reglas: `active()` exige rol admin o recepcion; la app lo saca con un aviso).
 
+## v25 (13-dic-2026) — fotos en tablets Android de poca RAM
+- **Cámara dentro de la app:** `openLiveCam()` (getUserMedia, hasta 1920x1080) con un `click` delegado en `document` que intercepta las `label` con `input[capture]`, entrega el `File` al input (`DataTransfer` + evento `change`) y así reutiliza todos los controladores existentes. Si falla (`liveCamBad`) o no hay soporte, se usa la cámara del sistema. Motivo: en la Redmi Pad 2 (4 GB) Android cerraba la app al abrir la cámara del sistema y la foto se perdía.
+- **Borrador:** `keepDraft`/`restoreDraft` ahora en **localStorage** (`LS`, clave `sc_draft`, caduca a 60 min, solo del mismo usuario) y se guarda también en `visibilitychange`/`pagehide` de la vista Nuevo pedido.
+- **Compresión:** `decodeFile` (createImageBitmap con `imageOrientation:"from-image"`; respaldo con `<img>`), `freeImg`, `tick()` entre codificaciones; `drawScaled` acepta ImageBitmap.
+- Sin cambios en `firestore.rules`.
+
 ## v24 (3-dic-2026)
 - **Editar pedido:** botón `data-edit` en la tarjeta (`ticketHTML`) y `#editOrd` en la ficha; `editSheet(id)` edita `name`, `phone` (+`phoneKey`) y `notes` y reutiliza `renderPhotoPanel` para agregar fotos que falten. `canEditOrder(o)`: administrador siempre; recepción solo si no está entregado. Reglas: rama nueva de recepción con `hasOnly(['name','phone','phoneKey','notes'])` (hay que publicarlas). Prueba en modo Tester: `pruebas/e2e` paso 5c4.
 - Reglas v23: `expressFee < 100000`.
